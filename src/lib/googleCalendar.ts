@@ -13,11 +13,13 @@ import {
   formatDateVN,
   formatMoney,
   isNegotiatedPackage,
+  normalizePhone,
 } from "./utils";
 
 export const GOOGLE_TIMEZONE = "Asia/Ho_Chi_Minh";
 export const DEFAULT_SYNC_PREFIXES = ["[SN]", "[SG]", "[ĐN]", "[NT]", "[JOB]"];
-export const OAUTH_SCOPES = "https://www.googleapis.com/auth/calendar openid email";
+export const GOOGLE_SHEETS_SCOPE = "https://www.googleapis.com/auth/spreadsheets";
+export const OAUTH_SCOPES = `https://www.googleapis.com/auth/calendar openid email ${GOOGLE_SHEETS_SCOPE}`;
 
 const GOOGLE_CALENDAR_API = "https://www.googleapis.com/calendar/v3";
 const GOOGLE_OAUTH_TOKEN_URL = "https://oauth2.googleapis.com/token";
@@ -214,6 +216,9 @@ export interface GoogleCalendarConnection {
   sync_mode: SyncMode;
   sync_prefixes: string[];
   sync_assigned_jobs: boolean;
+  granted_scopes: string | null;
+  sheet_id: string | null;
+  sheet_tab_name: string | null;
   access_token: string | null;
   refresh_token: string | null;
   token_expires_at: string | null;
@@ -278,6 +283,9 @@ function mapConnectionRow(row: Record<string, unknown>): GoogleCalendarConnectio
     sync_mode: normalizeSyncMode(row.sync_mode),
     sync_prefixes: normalizePrefixes(row.sync_prefixes),
     sync_assigned_jobs: row.sync_assigned_jobs === false ? false : true,
+    granted_scopes: asText(row.granted_scopes),
+    sheet_id: asText(row.sheet_id),
+    sheet_tab_name: asText(row.sheet_tab_name),
     access_token: asText(row.access_token),
     refresh_token: asText(row.refresh_token),
     token_expires_at: asText(row.token_expires_at),
@@ -784,6 +792,9 @@ export async function upsertConnectionFromOAuth(input: {
     sync_mode: syncMode,
     sync_prefixes: existing?.sync_prefixes ?? DEFAULT_SYNC_PREFIXES,
     sync_assigned_jobs: existing?.sync_assigned_jobs ?? true,
+    granted_scopes: tokens.scope ?? existing?.granted_scopes ?? null,
+    sheet_id: existing?.sheet_id ?? null,
+    sheet_tab_name: existing?.sheet_tab_name ?? null,
     access_token: tokens.access_token,
     refresh_token: tokens.refresh_token ?? existing?.refresh_token ?? null,
     token_expires_at: expiresAt,
@@ -812,6 +823,9 @@ export interface GoogleCalendarStatus {
   last_synced_at: string | null;
   last_error: string | null;
   channel_expiration: string | null;
+  has_sheets_scope: boolean;
+  sheet_id: string | null;
+  sheet_tab_name: string | null;
 }
 
 export async function getGoogleCalendarStatus(userId: string): Promise<GoogleCalendarStatus> {
@@ -828,6 +842,9 @@ export async function getGoogleCalendarStatus(userId: string): Promise<GoogleCal
     last_synced_at: null as string | null,
     last_error: null as string | null,
     channel_expiration: null as string | null,
+    has_sheets_scope: false,
+    sheet_id: null as string | null,
+    sheet_tab_name: null as string | null,
   };
   if (!isSupabaseAdminConfigured()) return base;
   const conn = await loadConnection(userId);
@@ -844,6 +861,9 @@ export async function getGoogleCalendarStatus(userId: string): Promise<GoogleCal
     last_synced_at: conn.last_synced_at,
     last_error: conn.last_error,
     channel_expiration: conn.channel_expiration,
+    has_sheets_scope: (conn.granted_scopes ?? "").split(/\s+/).includes(GOOGLE_SHEETS_SCOPE),
+    sheet_id: conn.sheet_id,
+    sheet_tab_name: conn.sheet_tab_name,
   };
 }
 
@@ -1414,11 +1434,13 @@ async function reconcileAssignmentLinks(
 
 async function loadWorkerConnectionsForEmail(
   admin: SupabaseClient,
-  workerEmail: string,
+  workerEmail: string | null,
+  workerPhone: string | null,
   excludeUserId: string
 ): Promise<GoogleCalendarConnection[]> {
-  const email = workerEmail.trim().toLowerCase();
-  if (!email) return [];
+  const email = workerEmail?.trim().toLowerCase() || null;
+  const phone = normalizePhone(workerPhone);
+  if (!email && !phone) return [];
   const { data, error } = await admin
     .from("google_calendar_connections")
     .select("*")
@@ -1427,13 +1449,36 @@ async function loadWorkerConnectionsForEmail(
     console.error(`[CrewSync GoogleCalendar] DB_WORKER_CONNS · ${error.message}`);
     return [];
   }
+  const profileIds = new Set<string>();
+  if (email) {
+    const { data: profiles, error: profileError } = await admin
+      .from("profiles")
+      .select("id")
+      .ilike("email", email.replace(/[\\%_]/g, "\\$&"));
+    if (profileError) {
+      console.error(`[CrewSync GoogleCalendar] DB_WORKER_PROFILE_EMAIL · ${profileError.message}`);
+    } else {
+      for (const profile of profiles ?? []) profileIds.add(String(profile.id));
+    }
+  }
+  if (phone) {
+    const { data: profiles, error: profileError } = await admin
+      .from("profiles")
+      .select("id")
+      .eq("phone_normalized", phone);
+    if (profileError) {
+      console.error(`[CrewSync GoogleCalendar] DB_WORKER_PROFILE_PHONE · ${profileError.message}`);
+    } else {
+      for (const profile of profiles ?? []) profileIds.add(String(profile.id));
+    }
+  }
   return ((data ?? []) as Record<string, unknown>[])
     .map(mapConnectionRow)
     .filter(
       (c) =>
         c.calendar_id &&
         c.user_id !== excludeUserId &&
-        (c.google_email ?? "").trim().toLowerCase() === email
+        ((email && (c.google_email ?? "").trim().toLowerCase() === email) || profileIds.has(c.user_id))
     );
 }
 
@@ -1459,12 +1504,12 @@ async function pushAssignmentToWorkerConnections(
   assignment: Assignment,
   ownerName: string
 ): Promise<void> {
-  if (!assignment.worker_email) {
+  if (!assignment.worker_email && !assignment.worker_phone) {
     // AE bị bỏ Gmail/đổi sang chưa có Gmail → gỡ lịch đã đẩy trước đó (nếu có).
     await reconcileAssignmentLinks(admin, assignment.id, []);
     return;
   }
-  const targets = await loadWorkerConnectionsForEmail(admin, assignment.worker_email, job.owner_id);
+  const targets = await loadWorkerConnectionsForEmail(admin, assignment.worker_email, assignment.worker_phone, job.owner_id);
   const targetList = targets.map((conn) => ({ conn, calendarId: conn.calendar_id as string }));
   await reconcileAssignmentLinks(admin, assignment.id, targetList);
   if (targetList.length === 0) return;

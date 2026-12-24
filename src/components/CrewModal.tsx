@@ -1,13 +1,14 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { Check, Mail, Phone, StickyNote, Trash2, User, UserRound, Briefcase } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Check, Mail, Phone, Plus, StickyNote, Trash2, User, UserRound, X } from "lucide-react";
 import { useCrewData } from "./CrewDataProvider";
-import { btnDanger, btnPrimary, btnSecondary, inputCls, labelCls, Modal, Spinner } from "./ui";
-import { deleteCrewMember, saveCrewMember } from "@/lib/db";
+import { btnDanger, btnPrimary, btnSecondary, btnSoft, inputCls, labelCls, Modal, Spinner } from "./ui";
+import { addCrewRole, deleteCrewMember, deleteCrewRole, fetchCrewRoles, saveCrewMember } from "@/lib/db";
+import { pushCrewMemberToGoogleSheet, removeCrewMemberFromGoogleSheet } from "@/lib/googleSheetsClient";
 import { getSupabase } from "@/lib/supabase";
 import type { CrewMember } from "@/lib/types";
-import { cn, defaultRoles, errorMessage } from "@/lib/utils";
+import { cn, errorMessage, normalizePhone } from "@/lib/utils";
 
 interface CrewModalProps {
   member: CrewMember | null;
@@ -16,22 +17,67 @@ interface CrewModalProps {
 }
 
 export default function CrewModal({ member, onClose, toast }: CrewModalProps) {
-  const { userId, crew, reload } = useCrewData();
+  const { userId, reload } = useCrewData();
   const [fullName, setFullName] = useState(member?.full_name ?? "");
   const [email, setEmail] = useState(member?.email ?? "");
   const [phone, setPhone] = useState(member?.phone ?? "");
-  const [mainRole, setMainRole] = useState(member?.main_role ?? "");
+  const [mainRoles, setMainRoles] = useState<string[]>(member?.main_roles?.length ? member.main_roles : member?.main_role ? [member.main_role] : []);
+  const [roleOptions, setRoleOptions] = useState<string[]>([]);
+  const [addingRole, setAddingRole] = useState(false);
+  const [newRole, setNewRole] = useState("");
+  const [roleBusy, setRoleBusy] = useState(false);
   const [notes, setNotes] = useState(member?.notes ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
-  const roleOptions = useMemo(() => {
-    const set = new Set<string>(defaultRoles());
-    for (const c of crew) if (c.main_role) set.add(c.main_role.trim());
-    return Array.from(set);
-  }, [crew]);
+  useEffect(() => {
+    let alive = true;
+    void fetchCrewRoles(getSupabase(), userId)
+      .then((roles) => {
+        if (alive) setRoleOptions(roles);
+      })
+      .catch((e) => {
+        if (alive) setError(errorMessage(e));
+      });
+    return () => {
+      alive = false;
+    };
+  }, [userId]);
+
+  const handleAddRole = async () => {
+    const role = newRole.trim();
+    if (!role || roleBusy) return;
+    setRoleBusy(true);
+    try {
+      await addCrewRole(getSupabase(), userId, role);
+      setRoleOptions((previous) => (previous.includes(role) ? previous : [...previous, role].sort((a, b) => a.localeCompare(b, "vi"))));
+      setMainRoles((previous) => (previous.includes(role) ? previous : [...previous, role]));
+      setNewRole("");
+      setAddingRole(false);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setRoleBusy(false);
+    }
+  };
+
+  const handleDeleteRole = async (role: string) => {
+    if (roleBusy) return;
+    setRoleBusy(true);
+    setError(null);
+    try {
+      await deleteCrewRole(getSupabase(), userId, role);
+      setRoleOptions((previous) => previous.filter((item) => item !== role));
+      setMainRoles((previous) => previous.filter((item) => item !== role));
+      await reload();
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setRoleBusy(false);
+    }
+  };
 
   const handleSave = async () => {
     if (busy) return;
@@ -41,6 +87,10 @@ export default function CrewModal({ member, onClose, toast }: CrewModalProps) {
       setError("Vui lòng nhập họ tên AE.");
       return;
     }
+    if (!normalizePhone(phone)) {
+      setError("Vui lòng nhập số điện thoại AE hợp lệ.");
+      return;
+    }
     const cleanEmail = email.trim().toLowerCase();
     if (cleanEmail && !/^\S+@\S+\.\S+$/.test(cleanEmail)) {
       setError("Email AE không hợp lệ.");
@@ -48,20 +98,45 @@ export default function CrewModal({ member, onClose, toast }: CrewModalProps) {
     }
     setBusy(true);
     try {
-      await saveCrewMember(
+      const savedId = await saveCrewMember(
         getSupabase(),
         userId,
         {
           full_name: name,
           email: cleanEmail || null,
           phone: phone.trim() || null,
-          main_role: mainRole.trim() || null,
+          main_role: mainRoles[0] ?? null,
+          main_roles: mainRoles,
           notes: notes.trim() || null,
         },
         member?.id
       );
-      await reload();
-      toast(member ? `Đã cập nhật thông tin ${name}.` : `Đã thêm ${name} vào danh bạ AE.`, "ok");
+      const savedMember: CrewMember = {
+        id: savedId,
+        owner_id: userId,
+        full_name: name,
+        email: cleanEmail || null,
+        phone: phone.trim(),
+        phone_normalized: normalizePhone(phone),
+        main_role: mainRoles[0] ?? null,
+        main_roles: mainRoles,
+        notes: notes.trim() || null,
+      };
+      const warnings: string[] = [];
+      try {
+        await pushCrewMemberToGoogleSheet(savedMember);
+      } catch (sheetError) {
+        warnings.push(`Google Sheet chưa đồng bộ: ${errorMessage(sheetError)}`);
+      }
+      try {
+        await reload();
+      } catch (reloadError) {
+        warnings.push(`Chưa tải lại được danh bạ CrewSync: ${errorMessage(reloadError)}`);
+      }
+      toast(
+        `${member ? `Đã cập nhật ${name}` : `Đã thêm ${name} vào danh bạ AE`}.${warnings.length ? ` ${warnings.join(" ")}` : ""}`,
+        warnings.length ? "err" : "ok"
+      );
       onClose();
     } catch (e) {
       setError(errorMessage(e));
@@ -76,8 +151,21 @@ export default function CrewModal({ member, onClose, toast }: CrewModalProps) {
     setError(null);
     try {
       await deleteCrewMember(getSupabase(), member.id);
-      await reload();
-      toast(`Đã xóa ${member.full_name} khỏi danh bạ AE.`, "ok");
+      const warnings: string[] = [];
+      try {
+        await removeCrewMemberFromGoogleSheet(member);
+      } catch (sheetError) {
+        warnings.push(`Google Sheet chưa đồng bộ: ${errorMessage(sheetError)}`);
+      }
+      try {
+        await reload();
+      } catch (reloadError) {
+        warnings.push(`Chưa tải lại được danh bạ CrewSync: ${errorMessage(reloadError)}`);
+      }
+      toast(
+        `Đã xóa ${member.full_name} khỏi danh bạ AE.${warnings.length ? ` ${warnings.join(" ")}` : ""}`,
+        warnings.length ? "err" : "ok"
+      );
       onClose();
     } catch (e) {
       setError(errorMessage(e));
@@ -133,7 +221,7 @@ export default function CrewModal({ member, onClose, toast }: CrewModalProps) {
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
             <label className={labelCls} htmlFor="cm-phone">
-              Số điện thoại
+              Số điện thoại <span className="text-rose-600">*</span>
             </label>
             <div className="relative">
               <Phone size={17} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-stone-400" />
@@ -153,22 +241,66 @@ export default function CrewModal({ member, onClose, toast }: CrewModalProps) {
             <label className={labelCls} htmlFor="cm-role">
               Vai trò chính
             </label>
-            <div className="relative">
-              <Briefcase size={17} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-stone-400" />
-              <input
-                id="cm-role"
-                list="cm-role-options"
-                className={cn(inputCls, "pl-10")}
-                value={mainRole}
-                onChange={(e) => setMainRole(e.target.value)}
-                placeholder="Thợ chính, Makeup…"
-                autoComplete="off"
-              />
-              <datalist id="cm-role-options">
-                {roleOptions.map((r) => (
-                  <option key={r} value={r} />
-                ))}
-              </datalist>
+            <div className="space-y-2">
+              <div className="flex flex-wrap gap-1.5">
+                {roleOptions.map((role) => {
+                  const selected = mainRoles.includes(role);
+                  return (
+                    <span key={role} className="inline-flex items-center rounded-full bg-stone-100 ring-1 ring-inset ring-stone-200">
+                      <button
+                        type="button"
+                        onClick={() => setMainRoles((previous) => selected ? previous.filter((item) => item !== role) : [...previous, role])}
+                        aria-pressed={selected}
+                        className={cn(
+                          "rounded-l-full px-2.5 py-1.5 text-xs font-semibold transition",
+                          selected ? "bg-orange-100 text-orange-800" : "text-stone-600 hover:bg-stone-200"
+                        )}
+                      >
+                        {role}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteRole(role)}
+                        disabled={roleBusy}
+                        aria-label={`Xóa vai trò ${role}`}
+                        title={`Xóa vai trò ${role} khỏi danh sách của bạn`}
+                        className="grid h-7 w-7 place-items-center rounded-r-full text-stone-400 transition hover:bg-rose-100 hover:text-rose-700 disabled:opacity-50"
+                      >
+                        <X size={13} />
+                      </button>
+                    </span>
+                  );
+                })}
+              </div>
+              {addingRole ? (
+                <div className="flex gap-2">
+                  <input
+                    autoFocus
+                    aria-label="Tên vai trò mới"
+                    className={cn(inputCls, "h-10 min-w-0 flex-1 py-2 text-sm")}
+                    value={newRole}
+                    onChange={(e) => setNewRole(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        void handleAddRole();
+                      }
+                    }}
+                    maxLength={80}
+                    placeholder="Tên vai trò mới"
+                  />
+                  <button type="button" onClick={() => void handleAddRole()} disabled={roleBusy || !newRole.trim()} className={cn(btnSoft, "h-10")}>
+                    {roleBusy ? <Spinner size={14} /> : <Check size={14} />} Lưu
+                  </button>
+                  <button type="button" onClick={() => { setAddingRole(false); setNewRole(""); }} className={cn(btnSecondary, "h-10 px-3")}>
+                    Hủy
+                  </button>
+                </div>
+              ) : (
+                <button type="button" onClick={() => setAddingRole(true)} className="inline-flex h-8 items-center gap-1 rounded-full px-2 text-xs font-semibold text-orange-700 transition hover:bg-orange-50">
+                  <Plus size={14} /> Thêm vai trò
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -191,7 +323,7 @@ export default function CrewModal({ member, onClose, toast }: CrewModalProps) {
             />
           </div>
           <p className="mt-1 text-[11px] leading-relaxed text-stone-500">
-            Email dùng để kiểm tra trùng lịch và để AE đăng nhập thấy job được giao trong mục “Job đi phụ”.
+            Email không bắt buộc; có SĐT để liên kết job và kiểm tra trùng lịch.
           </p>
         </div>
 

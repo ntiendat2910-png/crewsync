@@ -16,6 +16,7 @@ import {
   isNegotiatedPackage,
   jobEndDate,
   matchServicePrice,
+  normalizePhone,
   normalizeVi,
   PACKAGE_NEGOTIATED,
   toISODate,
@@ -43,11 +44,12 @@ export const toolDeclarations: FunctionDeclaration[] = [
     parametersJsonSchema: {
       type: "object",
       properties: {
-        email: { type: "string", description: "Email của AE cần kiểm tra" },
+        email: { type: "string", description: "Email AE (nếu có trong danh bạ)" },
+        phone: { type: "string", description: "Số điện thoại AE (nếu không có email)" },
         start_date: { type: "string", description: "Ngày bắt đầu, định dạng YYYY-MM-DD" },
         end_date: { type: "string", description: "Ngày kết thúc, định dạng YYYY-MM-DD (mặc định bằng start_date)" },
       },
-      required: ["email", "start_date"],
+      required: ["start_date"],
     },
   },
   {
@@ -136,6 +138,7 @@ export const toolDeclarations: FunctionDeclaration[] = [
             properties: {
               worker_name: { type: "string", description: "Tên AE" },
               worker_email: { type: "string", description: "Email AE (ưu tiên, lấy từ list_crew)" },
+              worker_phone: { type: "string", description: "Số điện thoại AE (dùng khi không có email)" },
               role: { type: "string", description: "Vai trò, ví dụ 'Thợ chính', 'Thợ phụ', 'Makeup'" },
               quantity: { type: "number", description: "Số lượng / số người (mặc định 1)" },
               unit_price: { type: "number", description: "Đơn giá công một người (bỏ trống để tự áp theo dịch vụ/định mức gói)" },
@@ -198,6 +201,7 @@ export const toolDeclarations: FunctionDeclaration[] = [
         job_id: { type: "string", description: "ID job" },
         worker_name: { type: "string", description: "Tên AE" },
         worker_email: { type: "string", description: "Email AE (ưu tiên)" },
+        worker_phone: { type: "string", description: "Số điện thoại AE (nếu không có email)" },
         role: { type: "string", description: "Vai trò trong job" },
         quantity: { type: "number", description: "Số lượng (mặc định 1)" },
         unit_price: { type: "number", description: "Đơn giá công (bỏ trống để tự tra bảng giá dịch vụ)" },
@@ -221,6 +225,7 @@ export const toolDeclarations: FunctionDeclaration[] = [
         payment_status: { type: "string", enum: ["Chưa trả", "Đã trả"] },
         notes: { type: "string" },
         worker_email: { type: "string", description: "Email AE mới (khi đổi người)" },
+        worker_phone: { type: "string", description: "Số điện thoại AE mới (khi đổi người)" },
         worker_name: { type: "string", description: "Tên AE mới (khi đổi người hoặc sửa tên)" },
         allow_busy: { type: "boolean", description: "Chỉ đặt true khi người dùng xác nhận vẫn muốn đổi sang AE đang bận" },
       },
@@ -348,20 +353,23 @@ function packageNormOther(pkg: PriceItem): number {
 interface ResolvedWorker {
   worker_id: string | null;
   worker_email: string | null;
+  worker_phone: string | null;
   worker_name: string;
   crew: CrewMember | null;
 }
 
 async function resolveWorker(
   ctx: ToolContext,
-  input: { name?: string | null; email?: string | null }
+  input: { name?: string | null; email?: string | null; phone?: string | null }
 ): Promise<ResolvedWorker> {
   const email = str(input.email)?.trim().toLowerCase() || null;
+  const phone = normalizePhone(input.phone);
   const name = str(input.name);
   const crewList = await getCrew(ctx);
 
   let crew: CrewMember | null = null;
   if (email) crew = crewList.find((c) => c.email && c.email.trim().toLowerCase() === email) ?? null;
+  if (!crew && phone) crew = crewList.find((c) => c.phone_normalized === phone || normalizePhone(c.phone) === phone) ?? null;
   if (!crew && name) {
     crew = crewList.find((c) => normalizeVi(c.full_name) === normalizeVi(name)) ?? null;
     if (!crew && name.length >= 3) {
@@ -371,44 +379,66 @@ async function resolveWorker(
   }
 
   const worker_email = email ?? crew?.email?.trim().toLowerCase() ?? null;
+  const worker_phone = phone ?? crew?.phone ?? null;
   const worker_name = name ?? crew?.full_name ?? (worker_email ? worker_email.split("@")[0] : "AE");
 
   let worker_id: string | null = null;
-  if (worker_email) {
+  if (worker_email || worker_phone) {
     try {
-      const pattern = worker_email.replace(/[\\%_]/g, "\\$&");
-      const { data, error } = await ctx.supabase
-        .from("profiles")
-        .select("id")
-        .ilike("email", pattern)
-        .limit(1)
-        .maybeSingle();
-      if (error) logDbError("DB_PROFILES", "select profiles (worker lookup)", error, ctx);
-      if (data && data.id) worker_id = String(data.id);
+      if (worker_email) {
+        const pattern = worker_email.replace(/[\\%_]/g, "\\$&");
+        const { data, error } = await ctx.supabase
+          .from("profiles")
+          .select("id")
+          .ilike("email", pattern)
+          .limit(1)
+          .maybeSingle();
+        if (error) logDbError("DB_PROFILES", "select profiles by email (worker lookup)", error, ctx);
+        if (data?.id) worker_id = String(data.id);
+      }
+      if (!worker_id && worker_phone) {
+        const { data, error } = await ctx.supabase
+          .from("profiles")
+          .select("id")
+          .eq("phone_normalized", normalizePhone(worker_phone))
+          .limit(1)
+          .maybeSingle();
+        if (error) logDbError("DB_PROFILES", "select profiles by phone (worker lookup)", error, ctx);
+        if (data?.id) worker_id = String(data.id);
+      }
     } catch (e) {
       console.error(`[CrewSync AI] DB_PROFILES · select profiles (worker lookup) · user=${ctx.userId} · ${errorMessage(e)}`);
       // profiles có thể không đọc được của người khác dưới RLS — email vẫn là liên kết chính
     }
   }
 
-  return { worker_id, worker_email, worker_name, crew };
+  return { worker_id, worker_email, worker_phone, worker_name, crew };
 }
 
 async function suggestAlternates(
   ctx: ToolContext,
-  excludeEmails: string[],
+  excludeContacts: Array<{ email: string | null; phone: string | null }>,
   startDate: string,
   endDate: string
 ): Promise<Array<{ name: string; email: string; main_role: string | null; phone: string | null }>> {
   const crew = await getCrew(ctx);
-  const excluded = new Set(excludeEmails.map((e) => e.toLowerCase()));
-  const candidates = crew.filter((c) => c.email && !excluded.has(c.email.toLowerCase())).slice(0, 10);
+  const excludedEmails = new Set(excludeContacts.flatMap((c) => c.email ? [c.email.toLowerCase()] : []));
+  const excludedPhones = new Set(excludeContacts.flatMap((c) => {
+    const phone = normalizePhone(c.phone);
+    return phone ? [phone] : [];
+  }));
+  const candidates = crew.filter((c) => {
+    const phone = normalizePhone(c.phone);
+    return (c.email || phone) &&
+      !(c.email && excludedEmails.has(c.email.toLowerCase())) &&
+      !(phone && excludedPhones.has(phone));
+  }).slice(0, 10);
   const checked = await Promise.all(
     candidates.map(async (c) => {
       try {
-        const av = await checkAvailability(ctx.supabase, c.email as string, startDate, endDate);
+        const av = await checkAvailability(ctx.supabase, c.email, c.phone, startDate, endDate);
         if (av.isBusy) return null;
-        return { name: c.full_name, email: c.email as string, main_role: c.main_role, phone: c.phone };
+        return { name: c.full_name, email: c.email ?? "", main_role: c.main_role, phone: c.phone };
       } catch {
         return null;
       }
@@ -482,17 +512,22 @@ async function toolListCrew(ctx: ToolContext) {
 }
 
 async function toolCheckAvailability(args: Record<string, unknown>, ctx: ToolContext) {
-  const email = str(args.email)?.toLowerCase();
+  const email = str(args.email)?.toLowerCase() ?? null;
+  const phone = normalizePhone(str(args.phone));
   const start = toISODate(args.start_date);
-  if (!email || !start) return { ok: false, error: "Cần email và start_date (YYYY-MM-DD)." };
+  if ((!email && !phone) || !start) return { ok: false, error: "Cần email hoặc số điện thoại AE và start_date (YYYY-MM-DD)." };
   const endRaw = toISODate(args.end_date);
   const end = endRaw && endRaw >= start ? endRaw : start;
   const crew = await getCrew(ctx);
-  const member = crew.find((c) => c.email && c.email.toLowerCase() === email) ?? null;
-  const av = await checkAvailability(ctx.supabase, email, start, end);
+  const member = crew.find((c) =>
+    (email && c.email?.toLowerCase() === email) ||
+    (phone && (c.phone_normalized === phone || normalizePhone(c.phone) === phone))
+  ) ?? null;
+  const av = await checkAvailability(ctx.supabase, email, phone, start, end);
   return {
     ok: true,
-    email,
+    email: email ?? member?.email ?? null,
+    phone: phone ?? member?.phone ?? null,
     name: member?.full_name ?? null,
     start_date: start,
     end_date: end,
@@ -648,6 +683,7 @@ async function toolGetMutualBalance(args: Record<string, unknown>, ctx: ToolCont
 interface PreparedAssignment {
   worker_id: string | null;
   worker_email: string | null;
+  worker_phone: string | null;
   worker_name: string;
   role: string;
   quantity: number;
@@ -723,8 +759,13 @@ async function toolCreateJob(args: Record<string, unknown>, ctx: ToolContext) {
     rawAssignments.map(async (item) => {
       const nameIn = str(item.worker_name);
       const emailIn = str(item.worker_email);
-      if (!nameIn && !emailIn) return null;
-      const worker = await resolveWorker(ctx, { name: nameIn, email: emailIn });
+      const phoneIn = str(item.worker_phone);
+      if (!nameIn && !emailIn && !phoneIn) return null;
+      const worker = await resolveWorker(ctx, { name: nameIn, email: emailIn, phone: phoneIn });
+      if (!worker.worker_phone) {
+        warnings.push(`Bỏ qua phân công "${worker.worker_name}" vì chưa có số điện thoại trong danh bạ AE.`);
+        return null;
+      }
       const role = str(item.role) ?? worker.crew?.main_role ?? "AE";
       const qtyRaw = numOrNull(item.quantity);
       const quantity = qtyRaw != null && qtyRaw > 0 ? Math.max(1, Math.round(qtyRaw)) : 1;
@@ -737,6 +778,7 @@ async function toolCreateJob(args: Record<string, unknown>, ctx: ToolContext) {
       return {
         worker_id: worker.worker_id,
         worker_email: worker.worker_email,
+        worker_phone: worker.worker_phone,
         worker_name: worker.worker_name,
         role,
         quantity,
@@ -748,7 +790,6 @@ async function toolCreateJob(args: Record<string, unknown>, ctx: ToolContext) {
   );
   for (const row of resolvedAssignments) {
     if (!row) {
-      warnings.push("Bỏ qua một phân công thiếu tên/email AE.");
       continue;
     }
     prepared.push(row);
@@ -757,15 +798,16 @@ async function toolCreateJob(args: Record<string, unknown>, ctx: ToolContext) {
   if (!allowBusy) {
     const unique = new Map<string, PreparedAssignment>();
     for (const p of prepared) {
-      if (p.worker_email && !unique.has(p.worker_email)) unique.set(p.worker_email, p);
+      const key = p.worker_email ?? normalizePhone(p.worker_phone);
+      if (key && !unique.has(key)) unique.set(key, p);
     }
     const checks = await Promise.all(
       Array.from(unique.values()).map(async (p) => {
         try {
-          const av = await checkAvailability(ctx.supabase, p.worker_email as string, rangeStart, rangeEnd);
+          const av = await checkAvailability(ctx.supabase, p.worker_email, p.worker_phone, rangeStart, rangeEnd);
           if (av.isBusy) {
             return {
-              busy: { name: p.worker_name, email: p.worker_email as string, conflict_count: av.conflictCount },
+              busy: { name: p.worker_name, email: p.worker_email ?? "", phone: p.worker_phone, conflict_count: av.conflictCount },
               warn: null as string | null,
             };
           }
@@ -775,7 +817,7 @@ async function toolCreateJob(args: Record<string, unknown>, ctx: ToolContext) {
         }
       })
     );
-    const busy: Array<{ name: string; email: string; conflict_count: number }> = [];
+    const busy: Array<{ name: string; email: string; phone: string | null; conflict_count: number }> = [];
     for (const c of checks) {
       if (c.warn) warnings.push(c.warn);
       if (c.busy) busy.push(c.busy);
@@ -783,7 +825,7 @@ async function toolCreateJob(args: Record<string, unknown>, ctx: ToolContext) {
     if (busy.length > 0) {
       const suggestions = await suggestAlternates(
         ctx,
-        busy.map((b) => b.email),
+        busy.map((b) => ({ email: b.email || null, phone: b.phone })),
         rangeStart,
         rangeEnd
       );
@@ -849,6 +891,7 @@ async function toolCreateJob(args: Record<string, unknown>, ctx: ToolContext) {
       owner_id: ctx.userId,
       worker_id: p.worker_id,
       worker_email: p.worker_email,
+      worker_phone: p.worker_phone,
       worker_name: p.worker_name,
       role: p.role,
       quantity: p.quantity,
@@ -1125,9 +1168,11 @@ async function toolAddAssignment(args: Record<string, unknown>, ctx: ToolContext
 
   const nameIn = str(args.worker_name);
   const emailIn = str(args.worker_email);
-  if (!nameIn && !emailIn) return { ok: false, error: "Cần worker_name hoặc worker_email của AE." };
+  const phoneIn = str(args.worker_phone);
+  if (!nameIn && !emailIn && !phoneIn) return { ok: false, error: "Cần worker_name, worker_email hoặc worker_phone của AE." };
 
-  const worker = await resolveWorker(ctx, { name: nameIn, email: emailIn });
+  const worker = await resolveWorker(ctx, { name: nameIn, email: emailIn, phone: phoneIn });
+  if (!worker.worker_phone) return { ok: false, error: `Cần lưu số điện thoại của ${worker.worker_name} trong danh bạ AE trước khi xếp lịch.` };
   const role = str(args.role) ?? worker.crew?.main_role ?? "AE";
   const quantity = Math.max(1, Math.round(numOrNull(args.quantity) ?? 1));
   const allowBusy = bool(args.allow_busy);
@@ -1135,14 +1180,14 @@ async function toolAddAssignment(args: Record<string, unknown>, ctx: ToolContext
 
   const rangeStart = jobInfo.job_date;
   const rangeEnd = jobEndDate(jobInfo);
-  if (!allowBusy && worker.worker_email) {
+  if (!allowBusy) {
     try {
-      const av = await checkAvailability(ctx.supabase, worker.worker_email, rangeStart, rangeEnd);
+      const av = await checkAvailability(ctx.supabase, worker.worker_email, worker.worker_phone, rangeStart, rangeEnd);
       if (av.isBusy) {
-        const suggestions = await suggestAlternates(ctx, [worker.worker_email], rangeStart, rangeEnd);
+        const suggestions = await suggestAlternates(ctx, [{ email: worker.worker_email, phone: worker.worker_phone }], rangeStart, rangeEnd);
         return {
           ok: false,
-          busy_workers: [{ name: worker.worker_name, email: worker.worker_email, conflict_count: av.conflictCount }],
+          busy_workers: [{ name: worker.worker_name, email: worker.worker_email, phone: worker.worker_phone, conflict_count: av.conflictCount }],
           suggestions,
           message: BUSY_GUIDANCE,
         };
@@ -1172,6 +1217,7 @@ async function toolAddAssignment(args: Record<string, unknown>, ctx: ToolContext
     owner_id: ctx.userId,
     worker_id: worker.worker_id,
     worker_email: worker.worker_email,
+    worker_phone: worker.worker_phone,
     worker_name: worker.worker_name,
     role,
     quantity,
@@ -1247,15 +1293,18 @@ async function toolUpdateAssignment(args: Record<string, unknown>, ctx: ToolCont
     patch.unit_price = p;
   }
 
-  if ("worker_email" in args || "worker_name" in args) {
+  if ("worker_email" in args || "worker_phone" in args || "worker_name" in args) {
     const worker = await resolveWorker(ctx, {
       name: str(args.worker_name) ?? existing.worker_name,
       email: str(args.worker_email) ?? existing.worker_email,
+      phone: str(args.worker_phone) ?? existing.worker_phone,
     });
+    if (!worker.worker_phone) return { ok: false, error: `Cần lưu số điện thoại của ${worker.worker_name} trong danh bạ AE trước khi xếp lịch.` };
     const emailChanged =
       (worker.worker_email ?? "") !== (existing.worker_email ?? "").toLowerCase() ||
+      (worker.worker_phone ?? "") !== normalizePhone(existing.worker_phone) ||
       (worker.worker_name ?? "") !== (existing.worker_name ?? "");
-    if (emailChanged && worker.worker_email && !bool(args.allow_busy)) {
+    if (emailChanged && !bool(args.allow_busy)) {
       const { data: jobRow, error: jErr } = await ctx.supabase
         .from("jobs")
         .select("job_date,end_date")
@@ -1268,12 +1317,12 @@ async function toolUpdateAssignment(args: Record<string, unknown>, ctx: ToolCont
         const start = j.job_date;
         const end = jobEndDate(j);
         try {
-          const av = await checkAvailability(ctx.supabase, worker.worker_email, start, end);
+          const av = await checkAvailability(ctx.supabase, worker.worker_email, worker.worker_phone, start, end);
           if (av.isBusy) {
-            const suggestions = await suggestAlternates(ctx, [worker.worker_email], start, end);
+            const suggestions = await suggestAlternates(ctx, [{ email: worker.worker_email, phone: worker.worker_phone }], start, end);
             return {
               ok: false,
-              busy_workers: [{ name: worker.worker_name, email: worker.worker_email, conflict_count: av.conflictCount }],
+              busy_workers: [{ name: worker.worker_name, email: worker.worker_email, phone: worker.worker_phone, conflict_count: av.conflictCount }],
               suggestions,
               message: BUSY_GUIDANCE,
             };
@@ -1285,6 +1334,7 @@ async function toolUpdateAssignment(args: Record<string, unknown>, ctx: ToolCont
     }
     patch.worker_id = worker.worker_id;
     patch.worker_email = worker.worker_email;
+    patch.worker_phone = worker.worker_phone;
     patch.worker_name = worker.worker_name;
   }
 

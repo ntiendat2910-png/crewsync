@@ -16,6 +16,9 @@ export interface GoogleCalendarStatus {
   last_synced_at: string | null;
   last_error: string | null;
   channel_expiration?: string | null;
+  has_sheets_scope: boolean;
+  sheet_id: string | null;
+  sheet_tab_name: string | null;
 }
 
 export interface GoogleCalendarEntry {

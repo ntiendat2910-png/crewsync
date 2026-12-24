@@ -35,6 +35,8 @@ import {
 } from "./ui";
 import { deleteCrewMember, fetchMutualBalance } from "@/lib/db";
 import { getSupabase } from "@/lib/supabase";
+import { removeCrewMemberFromGoogleSheet } from "@/lib/googleSheetsClient";
+import CrewGoogleSheetPanel from "./CrewGoogleSheetPanel";
 import type { Assignment, CrewMember, JobWithAssignments, MutualBalance } from "@/lib/types";
 import {
   cn,
@@ -42,6 +44,7 @@ import {
   formatDateShort,
   formatMoney,
   isCancelledStatus,
+  normalizePhone,
   normalizeVi,
 } from "@/lib/utils";
 
@@ -66,12 +69,19 @@ function resolveInitialEmail(target: ReconcileTarget | null, crew: CrewMember[],
   }
   if (target?.crewId) {
     const match = crew.find((c) => c.id === target.crewId);
-    if (match?.email) return match.email;
+    if (match) return match.email ?? `crew:${match.id}`;
   }
   if (target?.jobId) {
     const job = jobs.find((j) => j.id === target.jobId);
-    const first = job?.assignments.find((a) => a.worker_email);
-    if (first?.worker_email) return first.worker_email;
+    const first = job?.assignments[0];
+    if (first) {
+      const match = crew.find((c) =>
+        (first.worker_email && c.email?.trim().toLowerCase() === first.worker_email.trim().toLowerCase()) ||
+        (first.worker_phone && normalizePhone(c.phone) === normalizePhone(first.worker_phone))
+      );
+      if (match) return match.email ?? `crew:${match.id}`;
+      if (first.worker_email) return first.worker_email;
+    }
   }
   return "";
 }
@@ -188,31 +198,35 @@ export default function ReconcileTab({ target, toast, onEditCrew, onAddCrew }: R
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
-  const cleanEmail = email.trim().toLowerCase();
+  const selectedCrewId = email.startsWith("crew:") ? email.slice("crew:".length) : "";
+  const selectedCrew = selectedCrewId ? crew.find((c) => c.id === selectedCrewId) ?? null : null;
+  const cleanEmail = (selectedCrew?.email ?? (selectedCrewId ? "" : email)).trim().toLowerCase();
 
   const crewWithEmail = useMemo(() => crew.filter((c) => Boolean((c.email ?? "").trim())), [crew]);
   const crewEmails = useMemo(() => new Set(crewWithEmail.map((c) => (c.email ?? "").trim().toLowerCase())), [crewWithEmail]);
 
   const matchedCrew = useMemo(
-    () => (cleanEmail ? crew.find((c) => (c.email ?? "").trim().toLowerCase() === cleanEmail) ?? null : null),
-    [crew, cleanEmail]
+    () => selectedCrew ?? (cleanEmail ? crew.find((c) => (c.email ?? "").trim().toLowerCase() === cleanEmail) ?? null : null),
+    [crew, cleanEmail, selectedCrew]
   );
   const partnerName = matchedCrew?.full_name ?? (cleanEmail || "");
   const matchedName = matchedCrew ? normalizeVi(matchedCrew.full_name) : "";
+  const matchedPhone = normalizePhone(matchedCrew?.phone);
 
   const partnerJobs = useMemo(() => {
-    if (!cleanEmail) return [] as Array<{ job: JobWithAssignments; items: Assignment[] }>;
+    if (!cleanEmail && !matchedPhone && !matchedName) return [] as Array<{ job: JobWithAssignments; items: Assignment[] }>;
     const out: Array<{ job: JobWithAssignments; items: Assignment[] }> = [];
     for (const job of jobs) {
       const items = job.assignments.filter((a) => {
         const ae = (a.worker_email ?? "").trim().toLowerCase();
         if (ae && ae === cleanEmail) return true;
+        if (matchedPhone && normalizePhone(a.worker_phone) === matchedPhone) return true;
         return Boolean(matchedName) && normalizeVi(a.worker_name) === matchedName;
       });
       if (items.length > 0) out.push({ job, items });
     }
     return out;
-  }, [jobs, cleanEmail, matchedName]);
+  }, [jobs, cleanEmail, matchedName, matchedPhone]);
 
   const filterJob = jobFilter ? jobs.find((j) => j.id === jobFilter) ?? null : null;
   const activeFilterId = filterJob ? filterJob.id : null;
@@ -246,10 +260,23 @@ export default function ReconcileTab({ target, toast, onEditCrew, onAddCrew }: R
     setDeletingId(member.id);
     try {
       await deleteCrewMember(getSupabase(), member.id);
-      await reload();
-      toast(`Đã xóa ${member.full_name} khỏi danh bạ AE.`, "ok");
+      const warnings: string[] = [];
+      try {
+        await removeCrewMemberFromGoogleSheet(member);
+      } catch (e) {
+        warnings.push(`Google Sheet chưa đồng bộ: ${errorMessage(e)}`);
+      }
+      try {
+        await reload();
+      } catch (e) {
+        warnings.push(`Chưa tải lại được danh bạ CrewSync: ${errorMessage(e)}`);
+      }
+      toast(
+        `Đã xóa ${member.full_name} khỏi danh bạ AE.${warnings.length ? ` ${warnings.join(" ")}` : ""}`,
+        warnings.length ? "err" : "ok"
+      );
       setConfirmId(null);
-      if (member.email && member.email.trim().toLowerCase() === cleanEmail) setEmail("");
+      if (email === `crew:${member.id}` || (member.email && member.email.trim().toLowerCase() === cleanEmail)) setEmail("");
     } catch (e) {
       toast(`Không xóa được AE: ${errorMessage(e)}`, "err");
     } finally {
@@ -281,8 +308,8 @@ export default function ReconcileTab({ target, toast, onEditCrew, onAddCrew }: R
         >
           <option value="">— Chọn AE trong danh bạ —</option>
           {cleanEmail && !crewEmails.has(cleanEmail) ? <option value={email}>{email} (chưa có trong danh bạ)</option> : null}
-          {crewWithEmail.map((c) => (
-            <option key={c.id} value={c.email ?? ""}>
+          {crew.map((c) => (
+            <option key={c.id} value={c.email ?? `crew:${c.id}`}>
               {c.full_name}
               {c.main_role ? ` · ${c.main_role}` : ""}
             </option>
@@ -320,17 +347,17 @@ export default function ReconcileTab({ target, toast, onEditCrew, onAddCrew }: R
 
         {crewWithEmail.length === 0 && !cleanEmail ? (
           <p className="mt-3 text-xs leading-relaxed text-stone-500">
-            Danh bạ chưa có AE nào kèm email. Bấm “Thêm AE” bên dưới để tạo danh bạ — email là bắt buộc để đối soát công nợ 2 chiều.
+            Danh bạ chưa có AE nào kèm email. Có thể chọn AE theo số điện thoại để xem lịch sử job và tiền công; công nợ hai chiều cần email.
           </p>
         ) : null}
         {crew.length > crewWithEmail.length ? (
           <p className="mt-2.5 text-xs leading-relaxed text-stone-500">
-            Có {crew.length - crewWithEmail.length} AE chưa có email trong danh bạ nên chưa chọn đối soát được — bấm biểu tượng bút chì để bổ sung.
+            Có {crew.length - crewWithEmail.length} AE chưa có email; họ vẫn liên kết job bằng số điện thoại.
           </p>
         ) : null}
       </section>
 
-      {cleanEmail ? (
+      {cleanEmail || matchedCrew ? (
         <>
           <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
             <div className="rounded-2xl bg-white p-3.5 shadow-sm ring-1 ring-stone-200 sm:p-4">
@@ -373,7 +400,13 @@ export default function ReconcileTab({ target, toast, onEditCrew, onAddCrew }: R
             </div>
           ) : null}
 
-          <BalanceCard key={cleanEmail} email={cleanEmail} name={partnerName} />
+          {cleanEmail ? (
+            <BalanceCard key={cleanEmail} email={cleanEmail} name={partnerName} />
+          ) : (
+            <p className="rounded-2xl bg-amber-50 px-3.5 py-3 text-xs leading-relaxed text-amber-900 ring-1 ring-inset ring-amber-200">
+              AE này chưa có email; danh sách job và tiền công được tra theo số điện thoại, còn công nợ hai chiều chưa thể tính.
+            </p>
+          )}
 
           <section className="rounded-3xl bg-white shadow-sm ring-1 ring-stone-200">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 px-4 py-3.5 sm:px-5">
@@ -540,6 +573,8 @@ export default function ReconcileTab({ target, toast, onEditCrew, onAddCrew }: R
           </ul>
         )}
       </section>
+
+      <CrewGoogleSheetPanel onSynced={reload} toast={toast} />
 
       <section className="rounded-3xl bg-white p-4 shadow-sm ring-1 ring-stone-200 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">

@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import { getSupabase, isSupabaseConfigured } from "@/lib/supabase";
 import { btnPrimary, inputCls, labelCls, Spinner } from "./ui";
-import { cn, translateAuthError } from "@/lib/utils";
+import { cn, normalizePhone, translateAuthError } from "@/lib/utils";
 
 const ROLE_SUGGESTIONS = ["Chủ job / Studio", "Thợ chính", "Thợ phụ", "Makeup", "Trợ lý", "Quay phim"];
 
@@ -81,6 +81,7 @@ export default function AuthScreen() {
             data: {
               full_name: name,
               phone: phone.trim(),
+              phone_normalized: normalizePhone(phone),
               main_role: mainRole.trim() || "Chủ job",
             },
           },
@@ -96,6 +97,7 @@ export default function AuthScreen() {
                 email: cleanEmail,
                 full_name: name,
                 phone: phone.trim() || null,
+                phone_normalized: normalizePhone(phone),
                 main_role: mainRole.trim() || "Chủ job",
               },
               { onConflict: "id" }

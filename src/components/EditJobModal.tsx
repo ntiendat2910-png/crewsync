@@ -21,7 +21,7 @@ import { notifyGoogleCalendarPush } from "@/lib/googleCalendarClient";
 import { AREA_OPTIONS, areaCodeLabel, normalizeAreaCodeInput, resolveAreaCode } from "@/lib/areaCodes";
 import { getSupabase } from "@/lib/supabase";
 import { JOB_PAYMENT_LABELS, JOB_PAYMENT_ORDER } from "@/lib/types";
-import type { Assignment, JobPaymentStatus, JobWithAssignments, PriceItem } from "@/lib/types";
+import type { Assignment, CrewMember, JobPaymentStatus, JobWithAssignments, PriceItem } from "@/lib/types";
 import {
   buildMapsUrl,
   cn,
@@ -32,6 +32,7 @@ import {
   isNegotiatedPackage,
   mapsEmbedUrl,
   matchServicePrice,
+  normalizePhone,
   normalizeVi,
   PACKAGE_NEGOTIATED,
   todayVN,
@@ -73,6 +74,7 @@ interface DraftRow {
   id?: string;
   worker_name: string;
   worker_email: string;
+  worker_phone: string;
   worker_id: string | null;
   role: string;
   quantity: string;
@@ -81,6 +83,7 @@ interface DraftRow {
   notes: string;
   /** null: chưa kiểm tra · 0: rảnh · >0: số job trùng lịch */
   conflict: number | null;
+  availabilityError: string | null;
   checking: boolean;
 }
 
@@ -102,6 +105,7 @@ function toDraftRow(a: Assignment): DraftRow {
     id: a.id,
     worker_name: a.worker_name ?? "",
     worker_email: a.worker_email ?? "",
+    worker_phone: a.worker_phone ?? "",
     worker_id: a.worker_id,
     role: a.role ?? "",
     quantity: String(a.quantity > 0 ? a.quantity : 1),
@@ -109,6 +113,7 @@ function toDraftRow(a: Assignment): DraftRow {
     payment_status: a.payment_status === "Đã trả" ? "Đã trả" : "Chưa trả",
     notes: a.notes ?? "",
     conflict: null,
+    availabilityError: null,
     checking: false,
   };
 }
@@ -209,8 +214,11 @@ export default function EditJobModal({ job = null, initialDate, onClose, onSaved
   const [saveError, setSaveError] = useState<string | null>(null);
 
   const originalIdsRef = useRef<string[]>(job ? job.assignments.map((a) => a.id) : []);
-  const originalEmailsRef = useRef<Map<string, string>>(
-    new Map((job?.assignments ?? []).map((a) => [a.id, (a.worker_email ?? "").trim().toLowerCase()]))
+  const originalContactsRef = useRef<Map<string, { email: string; phone: string | null }>>(
+    new Map((job?.assignments ?? []).map((a) => [
+      a.id,
+      { email: (a.worker_email ?? "").trim().toLowerCase(), phone: normalizePhone(a.worker_phone) },
+    ]))
   );
   const newKeyRef = useRef(0);
   /** Mã khu vực do địa chỉ tự điền lần gần nhất — sửa tay khu vực thì không ghi đè nữa. */
@@ -244,7 +252,10 @@ export default function EditJobModal({ job = null, initialDate, onClose, onSaved
   const roleOptions = useMemo(() => {
     const set = new Set<string>();
     for (const p of prices) if (p.category === "service" && p.name) set.add(p.name.trim());
-    for (const c of crew) if (c.main_role) set.add(c.main_role.trim());
+    for (const c of crew) {
+      for (const role of c.main_roles) set.add(role.trim());
+      if (c.main_role) set.add(c.main_role.trim());
+    }
     for (const r of defaultRoles()) set.add(r);
     return Array.from(set);
   }, [prices, crew]);
@@ -264,7 +275,11 @@ export default function EditJobModal({ job = null, initialDate, onClose, onSaved
     }
     setForm((prev) => ({ ...prev, [field]: value }));
     if (field === "job_date" || field === "end_date") {
-      setRows((prev) => prev.map((r) => (r.conflict !== null || r.checking ? { ...r, conflict: null, checking: false } : r)));
+      setRows((prev) => prev.map((r) =>
+        r.conflict !== null || r.checking || r.availabilityError
+          ? { ...r, conflict: null, availabilityError: null, checking: false }
+          : r
+      ));
     }
   };
 
@@ -276,30 +291,33 @@ export default function EditJobModal({ job = null, initialDate, onClose, onSaved
     setForm((prev) => ({ ...prev, payment_status: value }));
   };
 
-  const checkRow = async (rowKey: string, emailRaw: string, jobDate: string, endDate: string) => {
+  const checkRow = async (rowKey: string, emailRaw: string, phoneRaw: string, jobDate: string, endDate: string) => {
     const email = emailRaw.trim().toLowerCase();
+    const phone = normalizePhone(phoneRaw);
     const start = jobDate;
     const end = endDate && endDate >= jobDate ? endDate : jobDate;
-    if (!start || !/^\S+@\S+\.\S+$/.test(email)) {
-      updateRow(rowKey, { conflict: null, checking: false });
+    if (!start || (!phone && !/^\S+@\S+\.\S+$/.test(email))) {
+      updateRow(rowKey, { conflict: null, availabilityError: null, checking: false });
       return;
     }
-    updateRow(rowKey, { checking: true });
+    updateRow(rowKey, { checking: true, availabilityError: null });
     try {
-      const res = await checkAvailability(getSupabase(), email, start, end);
+      const res = await checkAvailability(getSupabase(), email || null, phone, start, end, job?.id ?? null);
       updateRow(rowKey, {
         checking: false,
         conflict: res.isBusy ? res.conflictCount || 1 : 0,
+        availabilityError: null,
       });
-    } catch {
-      updateRow(rowKey, { checking: false, conflict: null });
+    } catch (e) {
+      updateRow(rowKey, { checking: false, conflict: null, availabilityError: errorMessage(e) });
     }
   };
 
-  const autoFillFromCrew = (row: DraftRow, match: { full_name: string; email: string | null; main_role: string | null }): Partial<DraftRow> => {
+  const autoFillFromCrew = (row: DraftRow, match: CrewMember): Partial<DraftRow> => {
     const patch: Partial<DraftRow> = {};
     if (!row.worker_name.trim()) patch.worker_name = match.full_name;
     if (!row.worker_email.trim() && match.email) patch.worker_email = match.email;
+    if (!row.worker_phone.trim() && match.phone) patch.worker_phone = match.phone;
     if (!row.role.trim() && match.main_role) {
       patch.role = match.main_role;
       if (!row.unit_price.trim() || parseMoney(row.unit_price) === 0) {
@@ -319,18 +337,37 @@ export default function EditJobModal({ job = null, initialDate, onClose, onSaved
     const patch = autoFillFromCrew(row, match);
     updateRow(row.key, { worker_name: value, ...patch });
     const email = (patch.worker_email ?? row.worker_email).trim();
-    if (email) void checkRow(row.key, email, form.job_date, form.end_date);
+    const phone = (patch.worker_phone ?? row.worker_phone).trim();
+    if (email || phone) void checkRow(row.key, email, phone, form.job_date, form.end_date);
   };
 
   const handleEmailChange = (row: DraftRow, value: string) => {
     const match = crew.find((c) => c.email && c.email.toLowerCase() === value.trim().toLowerCase());
     if (!match) {
       updateRow(row.key, { worker_email: value });
+      if (row.worker_phone.trim() && value.trim()) {
+        void checkRow(row.key, value, row.worker_phone, form.job_date, form.end_date);
+      }
       return;
     }
     const patch = autoFillFromCrew(row, match);
     updateRow(row.key, { worker_email: value, ...patch });
-    void checkRow(row.key, value, form.job_date, form.end_date);
+    void checkRow(row.key, value, (patch.worker_phone ?? row.worker_phone), form.job_date, form.end_date);
+  };
+
+  const handlePhoneChange = (row: DraftRow, value: string) => {
+    const normalized = normalizePhone(value);
+    const match = normalized
+      ? crew.find((c) => c.phone_normalized === normalized || normalizePhone(c.phone) === normalized)
+      : undefined;
+    if (!match) {
+      updateRow(row.key, { worker_phone: value });
+      if (normalized) void checkRow(row.key, row.worker_email, value, form.job_date, form.end_date);
+      return;
+    }
+    const patch = autoFillFromCrew(row, match);
+    updateRow(row.key, { worker_phone: value, ...patch });
+    void checkRow(row.key, (patch.worker_email ?? row.worker_email), value, form.job_date, form.end_date);
   };
 
   const addFromCrew = (crewId: string) => {
@@ -344,6 +381,7 @@ export default function EditJobModal({ job = null, initialDate, onClose, onSaved
       key,
       worker_name: c.full_name,
       worker_email: c.email ?? "",
+      worker_phone: c.phone ?? "",
       worker_id: null,
       role,
       quantity: "1",
@@ -351,10 +389,11 @@ export default function EditJobModal({ job = null, initialDate, onClose, onSaved
       payment_status: "Chưa trả",
       notes: "",
       conflict: null,
+      availabilityError: null,
       checking: false,
     };
     setRows((prev) => [...prev, row]);
-    if (row.worker_email) void checkRow(key, row.worker_email, form.job_date, form.end_date);
+    if (row.worker_email || row.worker_phone) void checkRow(key, row.worker_email, row.worker_phone, form.job_date, form.end_date);
   };
 
   const addEmptyRow = () => {
@@ -366,6 +405,7 @@ export default function EditJobModal({ job = null, initialDate, onClose, onSaved
         key,
         worker_name: "",
         worker_email: "",
+        worker_phone: "",
         worker_id: null,
         role: "",
         quantity: "1",
@@ -373,6 +413,7 @@ export default function EditJobModal({ job = null, initialDate, onClose, onSaved
         payment_status: "Chưa trả",
         notes: "",
         conflict: null,
+        availabilityError: null,
         checking: false,
       },
     ]);
@@ -433,7 +474,17 @@ export default function EditJobModal({ job = null, initialDate, onClose, onSaved
       return;
     }
 
-    const cleanRows = rows.filter((r) => r.worker_name.trim() || r.worker_email.trim());
+    const cleanRows = rows.filter((r) => r.worker_name.trim() || r.worker_email.trim() || r.worker_phone.trim());
+    const missingPhone = cleanRows.find((r) => !normalizePhone(r.worker_phone));
+    if (missingPhone) {
+      setSaveError(`Vui lòng nhập số điện thoại cho AE "${missingPhone.worker_name || "mới"}".`);
+      return;
+    }
+    const missingName = cleanRows.find((r) => !r.worker_name.trim());
+    if (missingName) {
+      setSaveError("Vui lòng nhập họ và tên cho mỗi AE được phân công.");
+      return;
+    }
     const badEmail = cleanRows.find((r) => r.worker_email.trim() && !/^\S+@\S+\.\S+$/.test(r.worker_email.trim()));
     if (badEmail) {
       setSaveError(`Email của AE "${badEmail.worker_name || badEmail.worker_email}" không hợp lệ.`);
@@ -494,14 +545,20 @@ export default function EditJobModal({ job = null, initialDate, onClose, onSaved
         const quantity = Math.max(1, Math.round(Number(r.quantity) || 1));
         const unitPrice = Math.max(0, parseMoney(r.unit_price));
         const email = r.worker_email.trim().toLowerCase();
-        const originalEmail = r.id ? originalEmailsRef.current.get(r.id) ?? "" : "";
-        const workerId = r.id && originalEmail === email ? r.worker_id ?? null : null;
+        const originalContact = r.id ? originalContactsRef.current.get(r.id) : undefined;
+        const sameContact = Boolean(
+          originalContact &&
+          ((email && originalContact.email === email) ||
+            (!email && originalContact.phone === normalizePhone(r.worker_phone)))
+        );
+        const workerId = sameContact ? r.worker_id ?? null : null;
         // total_wage là cột GENERATED ALWAYS (quantity * unit_price) — tuyệt đối không gửi lên.
         const payload = {
           job_id: jobId,
           owner_id: ownerId,
           worker_id: workerId,
           worker_email: email || null,
+          worker_phone: r.worker_phone.trim(),
           worker_name: r.worker_name.trim() || null,
           role: r.role.trim() || null,
           quantity,
@@ -922,7 +979,7 @@ export default function EditJobModal({ job = null, initialDate, onClose, onSaved
               </button>
             </div>
             <p className="text-xs leading-relaxed text-stone-500">
-              AE chưa có Gmail vẫn lưu job bình thường — bổ sung Gmail sau ngay trên thẻ job để đồng bộ lịch sang tài khoản AE.
+              Email AE không bắt buộc; số điện thoại dùng để liên kết job và kiểm tra trùng lịch.
             </p>
 
             {rows.length === 0 ? (
@@ -942,7 +999,7 @@ export default function EditJobModal({ job = null, initialDate, onClose, onSaved
                         busy ? "bg-amber-50/70 ring-amber-300" : "bg-white ring-stone-200"
                       )}
                     >
-                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                         <input
                           list="ej-crew-names"
                           aria-label="Tên AE"
@@ -950,6 +1007,15 @@ export default function EditJobModal({ job = null, initialDate, onClose, onSaved
                           className={cn(inputCls, "py-2 text-[15px]")}
                           value={r.worker_name}
                           onChange={(e) => handleNameChange(r, e.target.value)}
+                        />
+                        <input
+                          type="tel"
+                          inputMode="tel"
+                          aria-label="Số điện thoại AE bắt buộc"
+                          placeholder="Số điện thoại AE *"
+                          className={cn(inputCls, "py-2 text-[15px]")}
+                          value={r.worker_phone}
+                          onChange={(e) => handlePhoneChange(r, e.target.value)}
                         />
                         <input
                           type="email"
@@ -960,7 +1026,9 @@ export default function EditJobModal({ job = null, initialDate, onClose, onSaved
                           value={r.worker_email}
                           onChange={(e) => handleEmailChange(r, e.target.value)}
                           onBlur={() => {
-                            if (r.worker_email.trim()) void checkRow(r.key, r.worker_email, form.job_date, form.end_date);
+                            if (r.worker_email.trim() || r.worker_phone.trim()) {
+                              void checkRow(r.key, r.worker_email, r.worker_phone, form.job_date, form.end_date);
+                            }
                           }}
                         />
                       </div>
@@ -1042,6 +1110,10 @@ export default function EditJobModal({ job = null, initialDate, onClose, onSaved
                         <p className="flex items-center gap-1.5 text-xs font-medium text-stone-500">
                           <Spinner size={13} /> Đang kiểm tra lịch AE…
                         </p>
+                      ) : r.availabilityError ? (
+                        <p role="alert" className="rounded-xl bg-rose-50 px-2.5 py-2 text-xs leading-relaxed text-rose-800">
+                          Không kiểm tra được lịch AE: {r.availabilityError}
+                        </p>
                       ) : r.conflict === 0 ? (
                         <p className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
                           <CheckCircle2 size={14} /> AE rảnh lịch trong ngày job.
@@ -1061,7 +1133,7 @@ export default function EditJobModal({ job = null, initialDate, onClose, onSaved
             )}
 
             <p className="text-[11px] leading-relaxed text-stone-500">
-              Hệ thống tự kiểm tra trùng lịch khi bạn nhập email AE — chỉ hiển thị riêng cho bạn, AE không thấy thông tin job khác.
+              Hệ thống tự kiểm tra trùng lịch bằng số điện thoại hoặc email — chỉ hiển thị riêng cho bạn, AE không thấy thông tin job khác.
               Chọn AE khớp danh bạ để tự điền vai trò và đơn giá theo bảng giá dịch vụ.
             </p>
 

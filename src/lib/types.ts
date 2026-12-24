@@ -3,6 +3,7 @@ export interface Profile {
   email: string | null;
   full_name: string | null;
   phone: string | null;
+  phone_normalized: string | null;
   main_role: string | null;
 }
 
@@ -12,7 +13,9 @@ export interface CrewMember {
   full_name: string;
   email: string | null;
   phone: string | null;
+  phone_normalized: string | null;
   main_role: string | null;
+  main_roles: string[];
   notes: string | null;
 }
 
@@ -85,6 +88,8 @@ export interface Assignment {
   owner_id: string;
   worker_id: string | null;
   worker_email: string | null;
+  worker_phone: string | null;
+  worker_phone_normalized: string | null;
   worker_name: string | null;
   role: string | null;
   quantity: number;

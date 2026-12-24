@@ -16,7 +16,7 @@ import type {
   PriceCategory,
   Profile,
 } from "./types";
-import { asText, normalizeVi, pick, toNumber } from "./utils";
+import { asText, normalizePhone, normalizeVi, pick, toNumber } from "./utils";
 import { DbError } from "./errors";
 
 /* ------------------------------------------------------------------ */
@@ -51,6 +51,7 @@ function mapProfileRow(row: Record<string, unknown>): Profile {
     email: asText(row.email),
     full_name: asText(row.full_name),
     phone: asText(row.phone),
+    phone_normalized: asText(row.phone_normalized) ?? normalizePhone(row.phone),
     main_role: asText(row.main_role),
   };
 }
@@ -62,7 +63,13 @@ function mapCrewRow(row: Record<string, unknown>): CrewMember {
     full_name: asText(row.full_name) ?? "Chưa đặt tên",
     email: asText(row.email),
     phone: asText(row.phone),
-    main_role: asText(row.main_role),
+    phone_normalized: asText(row.phone_normalized) ?? normalizePhone(row.phone),
+    main_role: asText(row.main_role) ?? (Array.isArray(row.main_roles) ? asText(row.main_roles[0]) : null),
+    main_roles: Array.isArray(row.main_roles)
+      ? row.main_roles.map(asText).filter((role): role is string => Boolean(role))
+      : asText(row.main_role)
+        ? [asText(row.main_role) as string]
+        : [],
     notes: asText(row.notes),
   };
 }
@@ -126,6 +133,8 @@ function mapAssignmentRow(row: Record<string, unknown>): Assignment {
     owner_id: String(row.owner_id ?? ""),
     worker_id: asText(row.worker_id),
     worker_email: asText(row.worker_email),
+    worker_phone: asText(row.worker_phone),
+    worker_phone_normalized: asText(row.worker_phone_normalized) ?? normalizePhone(row.worker_phone),
     worker_name: asText(row.worker_name),
     role: asText(row.role),
     quantity: toNumber(row.quantity) || 1,
@@ -168,7 +177,7 @@ export async function loadSnapshot(
   metaPhone: string
 ): Promise<DataSnapshot> {
   const [profileRes, jobsRes, assignmentsRes, crewRes, pricesRes] = await Promise.all([
-    supabase.from("profiles").select("id,email,full_name,phone,main_role").eq("id", userId).maybeSingle(),
+    supabase.from("profiles").select("id,email,full_name,phone,phone_normalized,main_role").eq("id", userId).maybeSingle(),
     supabase.from("jobs").select("*").eq("owner_id", userId).order("job_date", { ascending: false }),
     supabase.from("assignments").select("*").eq("owner_id", userId),
     supabase.from("crew_directory").select("*").eq("owner_id", userId).order("full_name", { ascending: true }),
@@ -192,6 +201,7 @@ export async function loadSnapshot(
       email: userEmail,
       full_name: metaFullName || (userEmail ? userEmail.split("@")[0] : "Người dùng"),
       phone: metaPhone || null,
+      phone_normalized: normalizePhone(metaPhone),
       main_role: "Chủ job",
     };
     try {
@@ -256,16 +266,20 @@ function toBool(v: unknown): boolean {
 
 export async function checkAvailability(
   supabase: SupabaseClient,
-  email: string,
+  email: string | null,
+  phone: string | null,
   startDate: string,
-  endDate: string
+  endDate: string,
+  excludeJobId: string | null = null
 ): Promise<AvailabilityResult> {
-  const { data, error } = await supabase.rpc("check_worker_availability", {
+  const { data, error } = await supabase.rpc("check_worker_availability_by_contact", {
     p_email: email,
+    p_phone: phone,
     p_start_date: startDate,
     p_end_date: endDate,
+    p_exclude_job_id: excludeJobId,
   });
-  if (error) throw dbError("RPC_AVAILABILITY", "rpc check_worker_availability", error);
+  if (error) throw dbError("RPC_AVAILABILITY", "rpc check_worker_availability_by_contact", error);
   const row = firstRow(data);
   const conflictCount = toNumber(pick(row, ["conflict_count", "conflicts", "count"]));
   const isBusyRaw = pick(row, ["is_busy", "busy"]);
@@ -349,8 +363,8 @@ export function normalizeAssignedRows(data: unknown): AssignedJob[] {
 }
 
 export async function fetchMyAssignedJobs(supabase: SupabaseClient): Promise<AssignedJob[]> {
-  const { data, error } = await supabase.rpc("get_my_assigned_jobs");
-  if (error) throw dbError("RPC_MY_ASSIGNED_JOBS", "rpc get_my_assigned_jobs", error);
+  const { data, error } = await supabase.rpc("get_my_assigned_jobs_by_contact");
+  if (error) throw dbError("RPC_MY_ASSIGNED_JOBS", "rpc get_my_assigned_jobs_by_contact", error);
   return normalizeAssignedRows(data);
 }
 
@@ -557,6 +571,7 @@ export interface CrewInput {
   email: string | null;
   phone: string | null;
   main_role: string | null;
+  main_roles: string[];
   notes: string | null;
 }
 
@@ -565,14 +580,76 @@ export async function saveCrewMember(
   ownerId: string,
   input: CrewInput,
   id?: string
-): Promise<void> {
+): Promise<string> {
+  const phone = input.phone?.trim() || null;
+  const normalizedRoles = input.main_roles.map((role) => role.trim()).filter(Boolean);
+  const values = {
+    ...input,
+    phone,
+    main_roles: normalizedRoles,
+    main_role: normalizedRoles[0] ?? null,
+  };
   if (id) {
-    const { error } = await supabase.from("crew_directory").update(input).eq("id", id).eq("owner_id", ownerId);
+    const { data, error } = await supabase
+      .from("crew_directory")
+      .update(values)
+      .eq("id", id)
+      .eq("owner_id", ownerId)
+      .select("id")
+      .single();
     if (error) throw dbError("DB_CREW_DIRECTORY_UPDATE", "update crew_directory", error);
+    return String(data.id);
   } else {
-    const { error } = await supabase.from("crew_directory").insert({ ...input, owner_id: ownerId });
+    const { data, error } = await supabase
+      .from("crew_directory")
+      .insert({ ...values, owner_id: ownerId })
+      .select("id")
+      .single();
     if (error) throw dbError("DB_CREW_DIRECTORY_INSERT", "insert crew_directory", error);
+    return String(data.id);
   }
+}
+
+export async function fetchCrewRoles(supabase: SupabaseClient, userId: string): Promise<string[]> {
+  const { data, error } = await supabase.from("crew_roles").select("role").eq("user_id", userId).order("role");
+  if (error) throw dbError("DB_CREW_ROLES", "select crew_roles", error);
+  if ((data ?? []).length > 0) return data.map((row) => String(row.role));
+  const roles = ["Quay chính", "Chụp chính", "Quay phụ", "Chụp phụ", "Flycam", "Makeup", "Edit", "Livestream"];
+  const { error: insertError } = await supabase
+    .from("crew_roles")
+    .upsert(roles.map((role) => ({ user_id: userId, role })), { onConflict: "user_id,role", ignoreDuplicates: true });
+  if (insertError) throw dbError("DB_CREW_ROLES", "seed default crew_roles", insertError);
+  const { data: seeded, error: selectError } = await supabase.from("crew_roles").select("role").eq("user_id", userId).order("role");
+  if (selectError) throw dbError("DB_CREW_ROLES", "select seeded crew_roles", selectError);
+  return (seeded ?? []).map((row) => String(row.role));
+}
+
+export async function addCrewRole(supabase: SupabaseClient, userId: string, role: string): Promise<void> {
+  const value = role.trim();
+  if (!value) throw new Error("Tên vai trò không được để trống.");
+  const { error } = await supabase.from("crew_roles").upsert({ user_id: userId, role: value }, { onConflict: "user_id,role" });
+  if (error) throw dbError("DB_CREW_ROLES", "upsert crew_roles", error);
+}
+
+export async function deleteCrewRole(supabase: SupabaseClient, userId: string, role: string): Promise<void> {
+  const { data, error: lookupError } = await supabase
+    .from("crew_directory")
+    .select("id,main_roles,main_role")
+    .eq("owner_id", userId);
+  if (lookupError) throw dbError("DB_CREW_ROLES", "find crew using role", lookupError);
+  for (const row of data ?? []) {
+    const roles = Array.isArray(row.main_roles) ? row.main_roles.map(String) : row.main_role ? [String(row.main_role)] : [];
+    if (!roles.includes(role)) continue;
+    const remaining = roles.filter((item) => item !== role);
+    const { error: updateError } = await supabase
+      .from("crew_directory")
+      .update({ main_roles: remaining, main_role: remaining[0] ?? null })
+      .eq("id", row.id)
+      .eq("owner_id", userId);
+    if (updateError) throw dbError("DB_CREW_ROLES", "remove role from crew", updateError);
+  }
+  const { error } = await supabase.from("crew_roles").delete().eq("user_id", userId).eq("role", role);
+  if (error) throw dbError("DB_CREW_ROLES", "delete crew_roles", error);
 }
 
 export async function deleteCrewMember(supabase: SupabaseClient, id: string): Promise<void> {

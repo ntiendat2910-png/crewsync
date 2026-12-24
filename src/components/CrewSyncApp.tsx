@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   HardHat,
   LogOut,
+  Settings2,
   Sparkles,
   type LucideIcon,
 } from "lucide-react";
@@ -22,6 +23,7 @@ import EditJobModal from "./EditJobModal";
 import JobDeleteDialog from "./JobDeleteDialog";
 import JobsTab from "./JobsTab";
 import NotificationBell from "./NotificationBell";
+import ProfileSettingsModal from "./ProfileSettingsModal";
 import ReconcileTab, { type ReconcileTarget } from "./ReconcileTab";
 import SearchBar from "./SearchBar";
 import { Spinner } from "./ui";
@@ -121,6 +123,7 @@ function AppShell({ session }: { session: Session }) {
   const [editJob, setEditJob] = useState<{ jobId: string; fallback?: JobWithAssignments } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<JobWithAssignments | null>(null);
   const [crewModal, setCrewModal] = useState<{ member: CrewMember | null } | null>(null);
+  const [profileSettingsOpen, setProfileSettingsOpen] = useState(false);
   const [reconcileTarget, setReconcileTarget] = useState<ReconcileTarget | null>(null);
   const [reconcileStamp, setReconcileStamp] = useState(0);
 
@@ -179,6 +182,16 @@ function AppShell({ session }: { session: Session }) {
             </div>
 
             <NotificationBell userId={userId} refreshKey={tab} onOpenJob={handleOpenJob} />
+
+            <button
+              type="button"
+              onClick={() => setProfileSettingsOpen(true)}
+              title="Cài đặt tài khoản"
+              aria-label="Cài đặt tài khoản"
+              className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-white text-stone-500 shadow-sm ring-1 ring-stone-200 transition hover:bg-stone-50 hover:text-orange-600 active:scale-95"
+            >
+              <Settings2 size={18} />
+            </button>
 
             <button
               type="button"
@@ -340,6 +353,10 @@ function AppShell({ session }: { session: Session }) {
           onClose={() => setCrewModal(null)}
           toast={toast}
         />
+      ) : null}
+
+      {profileSettingsOpen ? (
+        <ProfileSettingsModal onClose={() => setProfileSettingsOpen(false)} toast={toast} />
       ) : null}
     </div>
   );

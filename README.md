@@ -51,6 +51,14 @@ CrewSync hỗ trợ mỗi tài khoản kết nối Google Lịch riêng để đ
 
 Thiết lập Google Cloud: bật Google Calendar API, tạo OAuth consent screen và OAuth 2.0 Client (Web), thêm Redirect URI trùng `GOOGLE_REDIRECT_URI`, sau đó khởi động lại app. Bảng Supabase cần có: `google_calendar_connections`, `google_calendar_event_links` và các cột `jobs.source`, `jobs.needs_details` (xem SQL migration đã chạy).
 
+## Danh bạ AE và Google Sheets
+
+Chạy migration `supabase/migrations/20261225_phone_roles_google_sheets.sql` trên Supabase trước khi triển khai phiên bản có kết nối bằng số điện thoại, vai trò AE tùy chỉnh và đồng bộ Sheet. Migration bổ sung số điện thoại chuẩn hóa cho hồ sơ, danh bạ và phân công; không sửa các migration cũ.
+
+Đồng bộ Sheet dùng lại OAuth Google hiện có và yêu cầu thêm scope `https://www.googleapis.com/auth/spreadsheets`. Khi đã kết nối Google Calendar bằng phiên bản cũ, mở **Tra cứu & Đối soát → Danh bạ AE → Kết nối Google Sheet** và bấm **Kết nối lại Google để cấp quyền Sheets**. Sau đó dán link/ID Sheet có sẵn hoặc tạo Sheet mẫu; tab cần có các cột `crew_id`, `Họ và tên`, `Số điện thoại`, `Vai trò chính`, `Email`, `Ghi chú`. Đồng bộ thủ công cập nhật CrewSync theo `crew_id`, rồi theo số điện thoại chuẩn hóa với những dòng mới nhập tay; các thay đổi danh bạ từ CrewSync cũng được đẩy lên Sheet.
+
+Hồ sơ tài khoản và danh bạ AE có thể dùng số điện thoại đầu `0` hoặc `+84`. Email trong danh bạ AE là tùy chọn; số điện thoại là bắt buộc khi thêm AE hoặc xếp lịch.
+
 Gia hạn webhook tự động: `vercel.json` cấu hình Cron gọi `/api/google-calendar/renew-watch` mỗi ngày lúc 03:00 UTC. Trên môi trường tự host, gọi endpoint này định kỳ bằng header `Authorization: Bearer <CRON_SECRET>`.
 
 Các API route (đều xác thực Supabase `Authorization: Bearer <access_token>`, trừ `/callback` và `/webhook`):
@@ -64,4 +72,5 @@ Các API route (đều xác thực Supabase `Authorization: Bearer <access_token
 - `POST /api/google-calendar/disconnect` — ngắt kết nối (giữ nguyên sự kiện trên Google).
 - `POST /api/google-calendar/webhook` — nhận push notification từ Google.
 - `GET/POST /api/google-calendar/renew-watch` — gia hạn kênh webhook sắp hết hạn.
+- `POST /api/google-sheets` — lưu cấu hình, tạo Sheet mẫu và đồng bộ danh bạ AE.
 

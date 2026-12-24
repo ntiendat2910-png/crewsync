@@ -17,6 +17,14 @@ export function normalizeVi(value: unknown): string {
     .trim();
 }
 
+/** Keeps phone digits and converts Vietnam's +84/84 prefix to a local leading zero. */
+export function normalizePhone(value: unknown): string | null {
+  if (value == null) return null;
+  const digits = String(value).replace(/\D/g, "");
+  if (!digits) return null;
+  return digits.startsWith("84") ? `0${digits.slice(2)}` : digits;
+}
+
 export function toNumber(value: unknown): number {
   if (typeof value === "number") return Number.isFinite(value) ? value : 0;
   if (typeof value === "string") {
@@ -263,7 +271,7 @@ export function translateAuthError(message: string): string {
   return message;
 }
 
-const CORE_ROLES = ["Thợ chính", "Thợ phụ", "Makeup", "Trợ lý", "Chụp ảnh", "Quay phim"];
+const CORE_ROLES = ["Quay chính", "Chụp chính", "Quay phụ", "Chụp phụ", "Flycam", "Makeup", "Edit", "Livestream"];
 export function defaultRoles(): string[] {
   return CORE_ROLES;
 }
