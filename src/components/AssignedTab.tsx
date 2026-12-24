@@ -71,17 +71,18 @@ export default function AssignedTab({ active, toast }: AssignedTabProps) {
         const supabase = getSupabase();
         const [data, resp] = await Promise.all([
           fetchMyAssignedJobs(supabase),
-          fetchMyAssignmentResponses(supabase).catch((e) => {
-            console.error(`[CrewSync] Không tải được phản hồi phân công: ${errorMessage(e)}`);
-            return [] as AssignmentResponse[];
-          }),
+          fetchMyAssignmentResponses(supabase),
         ]);
         if (!alive) return;
         setRows(data);
         setResponses(resp);
         setError(null);
       } catch (e) {
-        if (alive) setError(errorMessage(e));
+        if (alive) {
+          setRows([]);
+          setResponses([]);
+          setError(errorMessage(e));
+        }
       } finally {
         if (alive) setLoading(false);
       }
@@ -95,15 +96,19 @@ export default function AssignedTab({ active, toast }: AssignedTabProps) {
 
   const viewRows = useMemo(() => {
     const byAssignment = new Map<string, AssignmentResponse>();
-    const byJob = new Map<string, AssignmentResponse>();
+    const byJob = new Map<string, AssignmentResponse[]>();
     for (const r of responses) {
       byAssignment.set(r.assignment_id, r);
-      if (!byJob.has(r.job_id)) byJob.set(r.job_id, r);
+      const jobResponses = byJob.get(r.job_id) ?? [];
+      jobResponses.push(r);
+      byJob.set(r.job_id, jobResponses);
     }
     return rows
       .map((row) => {
         const response =
-          (row.assignmentId ? byAssignment.get(row.assignmentId) : undefined) ?? byJob.get(row.jobId) ?? null;
+          (row.assignmentId ? byAssignment.get(row.assignmentId) : undefined) ??
+          (byJob.get(row.jobId)?.length === 1 ? byJob.get(row.jobId)?.[0] : undefined) ??
+          null;
         return {
           row,
           response,
@@ -302,7 +307,7 @@ export default function AssignedTab({ active, toast }: AssignedTabProps) {
                         <h3 className="text-base font-bold leading-snug text-stone-900 sm:text-lg">{row.title}</h3>
                         {row.jobStatus ? <JobStatusBadge status={row.jobStatus} /> : null}
                         {ongoing ? <Badge tone="orange">Hôm nay</Badge> : null}
-                        <ResponseBadge status={status} />
+                        <ResponseBadge status={status} pendingLabel="Chờ xác nhận" />
                       </div>
                       <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-stone-600">
                         <span className="inline-flex items-center gap-1.5">
@@ -456,9 +461,24 @@ export default function AssignedTab({ active, toast }: AssignedTabProps) {
                         </button>
                       </div>
                     ) : (
-                      <p className="flex items-center gap-1.5 text-sm font-semibold text-emerald-700">
-                        <CheckCircle2 size={16} /> Đã nhận — chủ job đã nhận được xác nhận của bạn.
-                      </p>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="flex items-center gap-1.5 text-sm font-semibold text-emerald-700">
+                          <CheckCircle2 size={16} /> Đã nhận — chủ job đã nhận được xác nhận của bạn.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (window.confirm("Bạn có chắc muốn hủy nhận và từ chối job này không?")) {
+                              void handleRespond(row, assignmentId, "declined");
+                            }
+                          }}
+                          disabled={busy}
+                          title="Hủy nhận và báo từ chối cho chủ job"
+                          className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-white px-3 text-sm font-semibold text-rose-700 shadow-sm ring-1 ring-inset ring-rose-200 transition hover:bg-rose-50 active:scale-[0.98] disabled:opacity-60"
+                        >
+                          {busy ? <Spinner size={15} /> : <XCircle size={15} />} Hủy / Từ chối
+                        </button>
+                      </div>
                     )}
                   </div>
 

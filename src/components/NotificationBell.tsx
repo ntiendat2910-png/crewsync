@@ -10,6 +10,7 @@ import { Spinner } from "./ui";
 
 interface NotificationBellProps {
   userId: string;
+  refreshKey?: string;
   onOpenJob?: (jobId: string) => void;
 }
 
@@ -26,7 +27,7 @@ function timeLabel(iso: string): string {
   });
 }
 
-export default function NotificationBell({ userId, onOpenJob }: NotificationBellProps) {
+export default function NotificationBell({ userId, refreshKey, onOpenJob }: NotificationBellProps) {
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<AppNotification[]>([]);
   const [unread, setUnread] = useState(0);
@@ -49,8 +50,9 @@ export default function NotificationBell({ userId, onOpenJob }: NotificationBell
   }, [userId]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    const timer = window.setTimeout(() => void load(), 0);
+    return () => window.clearTimeout(timer);
+  }, [load, refreshKey]);
 
   useEffect(() => {
     const supabase = getSupabase();
@@ -71,10 +73,15 @@ export default function NotificationBell({ userId, onOpenJob }: NotificationBell
       )
       .subscribe();
     const onFocus = () => schedule();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") schedule();
+    };
     window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       if (timer !== null) window.clearTimeout(timer);
       window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       void supabase.removeChannel(channel);
     };
   }, [userId, load]);
@@ -129,7 +136,10 @@ export default function NotificationBell({ userId, onOpenJob }: NotificationBell
     <div ref={wrapRef} className="relative shrink-0">
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          setOpen((v) => !v);
+          if (!open) void load();
+        }}
         title="Thông báo"
         aria-label={unread > 0 ? `Thông báo (${unread} chưa đọc)` : "Thông báo"}
         className="relative grid h-11 w-11 place-items-center rounded-2xl bg-white text-stone-500 shadow-sm ring-1 ring-stone-200 transition hover:bg-stone-50 hover:text-orange-600 active:scale-95"

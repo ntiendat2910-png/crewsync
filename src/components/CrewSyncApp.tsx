@@ -178,7 +178,7 @@ function AppShell({ session }: { session: Session }) {
               <SearchBar onOpenJob={handleOpenJob} onReconcile={handleReconcile} onEditCrew={handleEditCrew} />
             </div>
 
-            <NotificationBell userId={userId} onOpenJob={handleOpenJob} />
+            <NotificationBell userId={userId} refreshKey={tab} onOpenJob={handleOpenJob} />
 
             <button
               type="button"

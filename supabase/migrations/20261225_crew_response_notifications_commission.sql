@@ -102,7 +102,7 @@ create index if not exists notifications_recipient_unread_idx
 alter table public.notifications enable row level security;
 
 -- Chỉ chủ job (người nhận) được đọc / đánh dấu đã đọc / xóa.
--- KHÔNG có policy INSERT: thông báo chỉ được tạo qua RPC SECURITY DEFINER bên dưới.
+-- KHÔNG có policy INSERT: thông báo chỉ được tạo bằng service-role trong API route.
 drop policy if exists notifications_select_own on public.notifications;
 create policy notifications_select_own on public.notifications
   for select to authenticated
@@ -163,7 +163,7 @@ revoke all on function public.get_my_assignment_responses() from public, anon;
 grant execute on function public.get_my_assignment_responses() to authenticated, service_role;
 
 -- =====================================================================
--- 5) RPC: AE đồng ý / từ chối + tạo thông báo cho chủ job
+-- 5) RPC: AE đồng ý / từ chối
 --    AE KHÔNG có quyền UPDATE trực tiếp bảng assignments (tránh tự sửa tiền công).
 -- =====================================================================
 create or replace function public.crew_respond_assignment(
@@ -198,13 +198,10 @@ declare
   v_job_id uuid;
   v_worker_name text;
   v_worker_email text;
-  v_prev_response text;
   v_job_title text;
   v_job_date date;
   v_owner_email text;
   v_owner_name text;
-  v_actor text;
-  v_body text;
 begin
   if v_uid is null then
     raise exception 'NOT_AUTHENTICATED';
@@ -218,8 +215,8 @@ begin
     v_reason := left(v_reason, 300);
   end if;
 
-  select a.owner_id, a.job_id, a.worker_name, a.worker_email, coalesce(a.response_status, 'pending')
-    into v_owner_id, v_job_id, v_worker_name, v_worker_email, v_prev_response
+  select a.owner_id, a.job_id, a.worker_name, a.worker_email
+    into v_owner_id, v_job_id, v_worker_name, v_worker_email
   from public.assignments a
   where a.id = p_assignment_id
     and (
@@ -246,31 +243,6 @@ begin
   from auth.users u
   left join public.profiles p on p.id = u.id
   where u.id = v_owner_id;
-
-  -- Chỉ tạo thông báo khi phản hồi thực sự thay đổi (bấm lại cùng câu trả lời không spam).
-  if v_owner_id is not null and v_owner_id <> v_uid and v_prev_response is distinct from v_response then
-    v_actor := coalesce(nullif(btrim(coalesce(v_worker_name, '')), ''), nullif(btrim(coalesce(v_worker_email, '')), ''), 'AE');
-    v_body := coalesce('Job "' || coalesce(v_job_title, '(job)') || '"', 'Job')
-      || case when v_job_date is not null then ' · ngày ' || to_char(v_job_date, 'DD/MM/YYYY') else '' end;
-    if v_response = 'declined' and v_reason is not null then
-      v_body := v_body || ' · Lý do: ' || v_reason;
-    end if;
-
-    insert into public.notifications (
-      recipient_id, actor_id, actor_name, actor_email, type, title, body, job_id, assignment_id
-    )
-    values (
-      v_owner_id,
-      v_uid,
-      v_worker_name,
-      v_worker_email,
-      'assignment_response',
-      v_actor || case when v_response = 'accepted' then ' đã nhận job' else ' đã từ chối job' end,
-      v_body,
-      v_job_id,
-      p_assignment_id
-    );
-  end if;
 
   return query
   select

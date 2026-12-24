@@ -1,5 +1,6 @@
 import { after } from "next/server";
 import { authenticateRequest, jsonError } from "@/lib/server-auth";
+import { getSupabaseAdmin, isSupabaseAdminConfigured } from "@/lib/supabaseAdmin";
 import { errorMessage, formatDateVN } from "@/lib/utils";
 
 export const maxDuration = 60;
@@ -114,6 +115,14 @@ export async function POST(request: Request): Promise<Response> {
 
   const response = body.response === "accepted" || body.response === "declined" ? body.response : null;
   if (!response) return jsonError(400, "INVALID_RESPONSE", "Phản hồi không hợp lệ.");
+  if (!isSupabaseAdminConfigured()) {
+    return jsonError(
+      503,
+      "SUPABASE_ADMIN_NOT_CONFIGURED",
+      "Chưa cấu hình SUPABASE_SERVICE_ROLE_KEY trên server; chưa lưu phản hồi để tránh thiếu thông báo cho chủ job."
+    );
+  }
+  const admin = getSupabaseAdmin();
   const reason = typeof body.reason === "string" ? body.reason.trim().slice(0, 300) : "";
 
   const { data, error } = await supabase.rpc("crew_respond_assignment", {
@@ -135,6 +144,39 @@ export async function POST(request: Request): Promise<Response> {
   after(async () => {
     await notifyOwnerByEmail(row);
   });
+
+  if (row.owner_id && row.owner_id !== authResult.auth.userId) {
+    const accepted = row.response_status === "accepted";
+    const worker = row.worker_name?.trim() || row.worker_email || "AE";
+    const jobTitle = row.job_title?.trim() || "(job)";
+    const dateLabel = row.job_date ? formatDateVN(String(row.job_date).slice(0, 10)) : "Chưa có ngày";
+    const statusLabel = accepted ? "Đã đồng ý nhận" : "Đã từ chối";
+    const bodyLines = [`${worker} ${statusLabel} job "${jobTitle}"`, `Ngày job: ${dateLabel}`];
+    if (!accepted && row.decline_reason?.trim()) {
+      bodyLines.push(`Lý do: ${row.decline_reason.trim()}`);
+    }
+    const { error: notificationError } = await admin.from("notifications").insert({
+      recipient_id: row.owner_id,
+      actor_id: authResult.auth.userId,
+      actor_name: row.worker_name,
+      actor_email: row.worker_email,
+      type: "assignment_response",
+      title: `${worker} ${accepted ? "đã đồng ý nhận" : "đã từ chối"} job`,
+      body: bodyLines.join(" · "),
+      job_id: row.job_id,
+      assignment_id: row.assignment_id,
+    });
+    if (notificationError) {
+      console.error(
+        `[CrewSync Response] NOTIFICATION_CREATE_FAILED · assignment=${row.assignment_id} · ${notificationError.message}`
+      );
+      return jsonError(
+        500,
+        "NOTIFICATION_CREATE_FAILED",
+        `Đã lưu phản hồi ${statusLabel.toLowerCase()} nhưng không tạo được thông báo trong ứng dụng cho chủ job: ${notificationError.message}`
+      );
+    }
+  }
 
   return Response.json({
     ok: true,

@@ -95,13 +95,19 @@ export function PaymentBadge({ status, className }: { status: string | null | un
 }
 
 /** Trạng thái phản hồi của AE trên một phân công: Chờ nhận / Đã nhận / Đã từ chối. */
-export function ResponseBadge({ status }: { status: AssignmentResponseStatus | null | undefined }) {
+export function ResponseBadge({
+  status,
+  pendingLabel = RESPONSE_LABELS.pending,
+}: {
+  status: AssignmentResponseStatus | null | undefined;
+  pendingLabel?: string;
+}) {
   const value = status ?? "pending";
   const tone: Tone = value === "accepted" ? "emerald" : value === "declined" ? "rose" : "amber";
   const Icon = value === "accepted" ? CheckCircle2 : value === "declined" ? XCircle : Clock;
   return (
     <Badge tone={tone} icon={Icon}>
-      {RESPONSE_LABELS[value]}
+      {value === "pending" ? pendingLabel : RESPONSE_LABELS[value]}
     </Badge>
   );
 }
