@@ -40,12 +40,13 @@ export const toolDeclarations: FunctionDeclaration[] = [
   {
     name: "check_worker_availability",
     description:
-      "Kiểm tra bảo mật xem một AE có bận trùng lịch trong khoảng ngày hay không (RPC check_worker_availability). Chỉ trả về is_busy và conflict_count, không lộ chi tiết job khác.",
+      "Kiểm tra chéo lịch của AE theo số điện thoại chuẩn hóa trước, email chỉ làm phương án dự phòng. Chỉ trả lời Rảnh hoặc Bận, không tiết lộ chi tiết hay số lượng job khác.",
     parametersJsonSchema: {
       type: "object",
       properties: {
-        email: { type: "string", description: "Email AE (nếu có trong danh bạ)" },
-        phone: { type: "string", description: "Số điện thoại AE (nếu không có email)" },
+        name: { type: "string", description: "Tên AE trong danh bạ" },
+        email: { type: "string", description: "Email AE (chỉ dùng nếu không khớp được SĐT)" },
+        phone: { type: "string", description: "Số điện thoại AE, ưu tiên khớp trước email" },
         start_date: { type: "string", description: "Ngày bắt đầu, định dạng YYYY-MM-DD" },
         end_date: { type: "string", description: "Ngày kết thúc, định dạng YYYY-MM-DD (mặc định bằng start_date)" },
       },
@@ -101,8 +102,9 @@ export const toolDeclarations: FunctionDeclaration[] = [
     parametersJsonSchema: {
       type: "object",
       properties: {
-        partner_email: { type: "string", description: "Email của AE đối tác" },
-        partner_name: { type: "string", description: "Tên AE (dùng khi chưa biết email, sẽ tự tìm trong danh bạ)" },
+        partner_email: { type: "string", description: "Email của AE (chỉ dùng khi không tìm thấy tài khoản theo SĐT)" },
+        partner_phone: { type: "string", description: "Số điện thoại AE, được ưu tiên khớp trước email" },
+        partner_name: { type: "string", description: "Tên AE trong danh bạ; hệ thống lấy SĐT để đối soát" },
       },
     },
   },
@@ -137,8 +139,8 @@ export const toolDeclarations: FunctionDeclaration[] = [
             type: "object",
             properties: {
               worker_name: { type: "string", description: "Tên AE" },
-              worker_email: { type: "string", description: "Email AE (ưu tiên, lấy từ list_crew)" },
-              worker_phone: { type: "string", description: "Số điện thoại AE (dùng khi không có email)" },
+              worker_email: { type: "string", description: "Email AE (tùy chọn, chỉ dùng dự phòng khi không khớp SĐT)" },
+              worker_phone: { type: "string", description: "Số điện thoại AE, ưu tiên liên kết trước email" },
               role: { type: "string", description: "Vai trò, ví dụ 'Thợ chính', 'Thợ phụ', 'Makeup'" },
               quantity: { type: "number", description: "Số lượng / số người (mặc định 1)" },
               unit_price: { type: "number", description: "Đơn giá công một người (bỏ trống để tự áp theo dịch vụ/định mức gói)" },
@@ -200,8 +202,8 @@ export const toolDeclarations: FunctionDeclaration[] = [
       properties: {
         job_id: { type: "string", description: "ID job" },
         worker_name: { type: "string", description: "Tên AE" },
-        worker_email: { type: "string", description: "Email AE (ưu tiên)" },
-        worker_phone: { type: "string", description: "Số điện thoại AE (nếu không có email)" },
+        worker_email: { type: "string", description: "Email AE (tùy chọn, chỉ dùng dự phòng khi không khớp SĐT)" },
+        worker_phone: { type: "string", description: "Số điện thoại AE, ưu tiên liên kết trước email" },
         role: { type: "string", description: "Vai trò trong job" },
         quantity: { type: "number", description: "Số lượng (mặc định 1)" },
         unit_price: { type: "number", description: "Đơn giá công (bỏ trống để tự tra bảng giá dịch vụ)" },
@@ -214,7 +216,7 @@ export const toolDeclarations: FunctionDeclaration[] = [
   {
     name: "update_assignment",
     description:
-      "Sửa phân công AE: đổi vai trò, số lượng, đơn giá, ghi chú, đổi AE khác (truyền worker_email + worker_name mới) hoặc đổi trạng thái thanh toán payment_status thành 'Đã trả' / 'Chưa trả'.",
+      "Sửa phân công AE: đổi vai trò, số lượng, đơn giá, ghi chú, đổi AE khác (ưu tiên worker_phone, worker_email tùy chọn) hoặc đổi trạng thái thanh toán payment_status thành 'Đã trả' / 'Chưa trả'.",
     parametersJsonSchema: {
       type: "object",
       properties: {
@@ -224,8 +226,8 @@ export const toolDeclarations: FunctionDeclaration[] = [
         unit_price: { type: "number" },
         payment_status: { type: "string", enum: ["Chưa trả", "Đã trả"] },
         notes: { type: "string" },
-        worker_email: { type: "string", description: "Email AE mới (khi đổi người)" },
-        worker_phone: { type: "string", description: "Số điện thoại AE mới (khi đổi người)" },
+        worker_email: { type: "string", description: "Email AE mới (tùy chọn, chỉ dự phòng khi không khớp SĐT)" },
+        worker_phone: { type: "string", description: "Số điện thoại AE mới, ưu tiên liên kết trước email" },
         worker_name: { type: "string", description: "Tên AE mới (khi đổi người hoặc sửa tên)" },
         allow_busy: { type: "boolean", description: "Chỉ đặt true khi người dùng xác nhận vẫn muốn đổi sang AE đang bận" },
       },
@@ -368,8 +370,8 @@ async function resolveWorker(
   const crewList = await getCrew(ctx);
 
   let crew: CrewMember | null = null;
-  if (email) crew = crewList.find((c) => c.email && c.email.trim().toLowerCase() === email) ?? null;
-  if (!crew && phone) crew = crewList.find((c) => c.phone_normalized === phone || normalizePhone(c.phone) === phone) ?? null;
+  if (phone) crew = crewList.find((c) => c.phone_normalized === phone || normalizePhone(c.phone) === phone) ?? null;
+  if (!crew && email) crew = crewList.find((c) => c.email && c.email.trim().toLowerCase() === email) ?? null;
   if (!crew && name) {
     crew = crewList.find((c) => normalizeVi(c.full_name) === normalizeVi(name)) ?? null;
     if (!crew && name.length >= 3) {
@@ -385,7 +387,17 @@ async function resolveWorker(
   let worker_id: string | null = null;
   if (worker_email || worker_phone) {
     try {
-      if (worker_email) {
+      if (worker_phone) {
+        const { data, error } = await ctx.supabase
+          .from("profiles")
+          .select("id")
+          .eq("phone_normalized", normalizePhone(worker_phone))
+          .limit(1)
+          .maybeSingle();
+        if (error) logDbError("DB_PROFILES", "select profiles by phone (worker lookup)", error, ctx);
+        if (data?.id) worker_id = String(data.id);
+      }
+      if (!worker_id && worker_email) {
         const pattern = worker_email.replace(/[\\%_]/g, "\\$&");
         const { data, error } = await ctx.supabase
           .from("profiles")
@@ -396,19 +408,9 @@ async function resolveWorker(
         if (error) logDbError("DB_PROFILES", "select profiles by email (worker lookup)", error, ctx);
         if (data?.id) worker_id = String(data.id);
       }
-      if (!worker_id && worker_phone) {
-        const { data, error } = await ctx.supabase
-          .from("profiles")
-          .select("id")
-          .eq("phone_normalized", normalizePhone(worker_phone))
-          .limit(1)
-          .maybeSingle();
-        if (error) logDbError("DB_PROFILES", "select profiles by phone (worker lookup)", error, ctx);
-        if (data?.id) worker_id = String(data.id);
-      }
     } catch (e) {
       console.error(`[CrewSync AI] DB_PROFILES · select profiles (worker lookup) · user=${ctx.userId} · ${errorMessage(e)}`);
-      // profiles có thể không đọc được của người khác dưới RLS — email vẫn là liên kết chính
+      // The database contact trigger also resolves the profile without exposing its email.
     }
   }
 
@@ -513,29 +515,26 @@ async function toolListCrew(ctx: ToolContext) {
 
 async function toolCheckAvailability(args: Record<string, unknown>, ctx: ToolContext) {
   const email = str(args.email)?.toLowerCase() ?? null;
-  const phone = normalizePhone(str(args.phone));
+  const inputPhone = normalizePhone(str(args.phone));
+  const name = str(args.name);
   const start = toISODate(args.start_date);
-  if ((!email && !phone) || !start) return { ok: false, error: "Cần email hoặc số điện thoại AE và start_date (YYYY-MM-DD)." };
+  if (!start) return { ok: false, error: "Cần start_date (YYYY-MM-DD)." };
   const endRaw = toISODate(args.end_date);
   const end = endRaw && endRaw >= start ? endRaw : start;
   const crew = await getCrew(ctx);
-  const member = crew.find((c) =>
-    (email && c.email?.toLowerCase() === email) ||
-    (phone && (c.phone_normalized === phone || normalizePhone(c.phone) === phone))
-  ) ?? null;
+  const member =
+    crew.find((c) => inputPhone && (c.phone_normalized === inputPhone || normalizePhone(c.phone) === inputPhone)) ??
+    (name ? crew.find((c) => normalizeVi(c.full_name) === normalizeVi(name)) : undefined) ??
+    (email ? crew.find((c) => c.email?.toLowerCase() === email) : undefined) ??
+    null;
+  const phone = inputPhone ?? normalizePhone(member?.phone);
+  if (!phone && !email) return { ok: false, error: "Cần tên AE trong danh bạ, số điện thoại hoặc email để kiểm tra lịch." };
   const av = await checkAvailability(ctx.supabase, email, phone, start, end);
   return {
     ok: true,
-    email: email ?? member?.email ?? null,
-    phone: phone ?? member?.phone ?? null,
-    name: member?.full_name ?? null,
-    start_date: start,
-    end_date: end,
+    status: av.isBusy ? "Bận" : "Rảnh",
     is_busy: av.isBusy,
-    conflict_count: av.conflictCount,
-    note: av.isBusy
-      ? `AE đã bận ${av.conflictCount} job khác trùng lịch. Không tiết lộ chi tiết job khác; hãy gợi ý AE khác trong danh bạ.`
-      : "AE rảnh trong khoảng thời gian này.",
+    note: "Chỉ trả lời trạng thái Rảnh hoặc Bận; không tiết lộ thông tin các job khác.",
   };
 }
 
@@ -645,33 +644,38 @@ async function toolGetFinanceSummary(args: Record<string, unknown>, ctx: ToolCon
 
 async function toolGetMutualBalance(args: Record<string, unknown>, ctx: ToolContext) {
   let email = str(args.partner_email)?.toLowerCase() ?? null;
+  let phone = normalizePhone(str(args.partner_phone));
   const nameArg = str(args.partner_name);
   let partnerName: string | null = null;
   const crew = await getCrew(ctx);
 
-  if (!email && nameArg) {
+  if (nameArg) {
     const c =
       crew.find((m) => normalizeVi(m.full_name) === normalizeVi(nameArg)) ??
       crew.find((m) => normalizeVi(m.full_name).includes(normalizeVi(nameArg)));
-    if (!c || !c.email) {
+    if (!c) {
       return {
         ok: false,
-        error: `Không tìm thấy email của AE "${nameArg}" trong danh bạ. Hãy hỏi người dùng email hoặc dùng list_crew.`,
+        error: `Không tìm thấy AE "${nameArg}" trong danh bạ. Hãy hỏi số điện thoại hoặc dùng list_crew.`,
       };
     }
-    email = c.email.toLowerCase();
+    phone = phone ?? normalizePhone(c.phone);
+    email = email ?? c.email?.toLowerCase() ?? null;
     partnerName = c.full_name;
   }
-  if (!email) return { ok: false, error: "Cần partner_email hoặc partner_name của AE." };
+  if (!email && !phone) return { ok: false, error: "Cần partner_phone, partner_email hoặc partner_name của AE." };
   if (!partnerName) {
-    const c = crew.find((m) => m.email && m.email.toLowerCase() === email);
+    const c = crew.find((m) =>
+      (phone && m.phone_normalized === phone) ||
+      (email && m.email?.toLowerCase() === email)
+    );
     partnerName = c?.full_name ?? null;
   }
 
-  const bal = await fetchMutualBalance(ctx.supabase, email);
+  const bal = await fetchMutualBalance(ctx.supabase, email, phone);
   return {
     ok: true,
-    partner: { name: partnerName, email },
+    partner: { name: partnerName },
     i_owe_them: bal.iOweThem,
     they_owe_me: bal.theyOweMe,
     net_balance: bal.netBalance,
@@ -798,7 +802,7 @@ async function toolCreateJob(args: Record<string, unknown>, ctx: ToolContext) {
   if (!allowBusy) {
     const unique = new Map<string, PreparedAssignment>();
     for (const p of prepared) {
-      const key = p.worker_email ?? normalizePhone(p.worker_phone);
+      const key = normalizePhone(p.worker_phone) ?? p.worker_email;
       if (key && !unique.has(key)) unique.set(key, p);
     }
     const checks = await Promise.all(

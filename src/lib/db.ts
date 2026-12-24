@@ -286,8 +286,15 @@ export async function checkAvailability(
   return { isBusy: isBusyRaw !== undefined ? toBool(isBusyRaw) : conflictCount > 0, conflictCount };
 }
 
-export async function fetchMutualBalance(supabase: SupabaseClient, partnerEmail: string): Promise<MutualBalance> {
-  const { data, error } = await supabase.rpc("get_mutual_balance", { p_partner_email: partnerEmail });
+export async function fetchMutualBalance(
+  supabase: SupabaseClient,
+  partnerEmail: string | null,
+  partnerPhone: string | null
+): Promise<MutualBalance> {
+  const { data, error } = await supabase.rpc("get_mutual_balance", {
+    p_partner_phone: normalizePhone(partnerPhone),
+    p_partner_email: normalizeEmail(partnerEmail),
+  });
   if (error) throw dbError("RPC_MUTUAL_BALANCE", "rpc get_mutual_balance", error);
   const row = firstRow(data);
   return {
@@ -348,7 +355,6 @@ export function normalizeAssignedRows(data: unknown): AssignedJob[] {
         ownerName: nestedText(pick(row, ["owner_name", "owner_full_name", "owner", "owner_info", "chu_job"]), [
           "full_name",
           "name",
-          "email",
         ]),
         ownerEmail: nestedText(pick(row, ["owner_email", "owner_mail", "email_owner", "owner"]), ["email"]),
         role: asText(pick(row, ["role", "worker_role", "position", "vai_tro"])),

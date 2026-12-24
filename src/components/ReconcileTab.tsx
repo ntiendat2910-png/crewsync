@@ -62,31 +62,31 @@ interface ReconcileTabProps {
 }
 
 function resolveInitialEmail(target: ReconcileTarget | null, crew: CrewMember[], jobs: JobWithAssignments[]): string {
-  if (target?.email) {
-    const e = target.email.trim().toLowerCase();
-    const match = crew.find((c) => (c.email ?? "").trim().toLowerCase() === e);
-    return match?.email ?? e;
-  }
   if (target?.crewId) {
     const match = crew.find((c) => c.id === target.crewId);
-    if (match) return match.email ?? `crew:${match.id}`;
+    if (match) return `crew:${match.id}`;
   }
   if (target?.jobId) {
     const job = jobs.find((j) => j.id === target.jobId);
     const first = job?.assignments[0];
     if (first) {
-      const match = crew.find((c) =>
-        (first.worker_email && c.email?.trim().toLowerCase() === first.worker_email.trim().toLowerCase()) ||
-        (first.worker_phone && normalizePhone(c.phone) === normalizePhone(first.worker_phone))
-      );
-      if (match) return match.email ?? `crew:${match.id}`;
+      const assignmentPhone = normalizePhone(first.worker_phone);
+      const match =
+        crew.find((c) => assignmentPhone && normalizePhone(c.phone) === assignmentPhone) ??
+        crew.find((c) => first.worker_email && c.email?.trim().toLowerCase() === first.worker_email.trim().toLowerCase());
+      if (match) return `crew:${match.id}`;
       if (first.worker_email) return first.worker_email;
     }
+  }
+  if (target?.email) {
+    const e = target.email.trim().toLowerCase();
+    const match = crew.find((c) => (c.email ?? "").trim().toLowerCase() === e);
+    return match ? `crew:${match.id}` : e;
   }
   return "";
 }
 
-function BalanceCard({ email, name }: { email: string; name: string }) {
+function BalanceCard({ email, phone, name }: { email: string | null; phone: string | null; name: string }) {
   const [tick, setTick] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -100,7 +100,7 @@ function BalanceCard({ email, name }: { email: string; name: string }) {
       setLoading(true);
       setError(null);
       try {
-        const result = await fetchMutualBalance(getSupabase(), email);
+        const result = await fetchMutualBalance(getSupabase(), email, phone);
         if (!alive) return;
         setData(result);
       } catch (e) {
@@ -115,7 +115,7 @@ function BalanceCard({ email, name }: { email: string; name: string }) {
     return () => {
       alive = false;
     };
-  }, [email, tick]);
+  }, [email, phone, tick]);
 
   const net = data?.netBalance ?? 0;
 
@@ -183,7 +183,7 @@ function BalanceCard({ email, name }: { email: string; name: string }) {
               : net < 0
                 ? `Sau khi bù trừ, bạn đang nợ ${name} ${formatMoney(-net)}.`
                 : "Sau khi bù trừ, hai bên không nợ nhau."}{" "}
-            Số liệu tính trực tiếp bằng hàm get_mutual_balance() trên Supabase.
+            Số liệu khớp theo SĐT chuẩn hóa trước, email chỉ là phương án dự phòng.
           </p>
         </>
       )}
@@ -219,8 +219,10 @@ export default function ReconcileTab({ target, toast, onEditCrew, onAddCrew }: R
     for (const job of jobs) {
       const items = job.assignments.filter((a) => {
         const ae = (a.worker_email ?? "").trim().toLowerCase();
-        if (ae && ae === cleanEmail) return true;
-        if (matchedPhone && normalizePhone(a.worker_phone) === matchedPhone) return true;
+        const assignmentPhone = normalizePhone(a.worker_phone);
+        if (matchedPhone && assignmentPhone === matchedPhone) return true;
+        if (assignmentPhone && matchedPhone && assignmentPhone !== matchedPhone) return false;
+        if (ae && cleanEmail && ae === cleanEmail) return true;
         return Boolean(matchedName) && normalizeVi(a.worker_name) === matchedName;
       });
       if (items.length > 0) out.push({ job, items });
@@ -309,7 +311,7 @@ export default function ReconcileTab({ target, toast, onEditCrew, onAddCrew }: R
           <option value="">— Chọn AE trong danh bạ —</option>
           {cleanEmail && !crewEmails.has(cleanEmail) ? <option value={email}>{email} (chưa có trong danh bạ)</option> : null}
           {crew.map((c) => (
-            <option key={c.id} value={c.email ?? `crew:${c.id}`}>
+            <option key={c.id} value={`crew:${c.id}`}>
               {c.full_name}
               {c.main_role ? ` · ${c.main_role}` : ""}
             </option>
@@ -347,7 +349,7 @@ export default function ReconcileTab({ target, toast, onEditCrew, onAddCrew }: R
 
         {crewWithEmail.length === 0 && !cleanEmail ? (
           <p className="mt-3 text-xs leading-relaxed text-stone-500">
-            Danh bạ chưa có AE nào kèm email. Có thể chọn AE theo số điện thoại để xem lịch sử job và tiền công; công nợ hai chiều cần email.
+            Danh bạ chưa có AE nào kèm email. Có thể chọn AE theo số điện thoại để xem lịch sử job, tiền công và công nợ hai chiều.
           </p>
         ) : null}
         {crew.length > crewWithEmail.length ? (
@@ -400,13 +402,12 @@ export default function ReconcileTab({ target, toast, onEditCrew, onAddCrew }: R
             </div>
           ) : null}
 
-          {cleanEmail ? (
-            <BalanceCard key={cleanEmail} email={cleanEmail} name={partnerName} />
-          ) : (
-            <p className="rounded-2xl bg-amber-50 px-3.5 py-3 text-xs leading-relaxed text-amber-900 ring-1 ring-inset ring-amber-200">
-              AE này chưa có email; danh sách job và tiền công được tra theo số điện thoại, còn công nợ hai chiều chưa thể tính.
-            </p>
-          )}
+          <BalanceCard
+            key={matchedPhone ?? cleanEmail}
+            email={cleanEmail || null}
+            phone={matchedPhone}
+            name={partnerName}
+          />
 
           <section className="rounded-3xl bg-white shadow-sm ring-1 ring-stone-200">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 px-4 py-3.5 sm:px-5">

@@ -236,15 +236,15 @@ function ChatJobCard({
                     ) : (
                       <>
                         <Badge tone="amber" icon={AlertTriangle}>
-                          Thiếu Gmail — chưa đồng bộ sang AE
+                          Chưa có email — SĐT vẫn liên kết job và lịch
                         </Badge>
                         <button
                           type="button"
                           onClick={() => onQuickGmail(job, a)}
                           className="inline-flex items-center gap-1 rounded-full bg-orange-50 px-2 py-1 text-[11px] font-bold text-orange-700 ring-1 ring-inset ring-orange-200 transition hover:bg-orange-100 active:scale-95"
-                          title="Bổ sung Gmail để đồng bộ lịch sang tài khoản AE"
+                          title="Bổ sung email tùy chọn nếu AE muốn nhận email"
                         >
-                          <Mail size={11} /> + Bổ sung Gmail
+                          <Mail size={11} /> + Bổ sung email
                         </button>
                       </>
                     )}

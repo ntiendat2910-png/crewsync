@@ -12,12 +12,10 @@ interface ResponseRow {
   decline_reason: string | null;
   hidden_by_crew: boolean;
   owner_id: string | null;
-  owner_email: string | null;
   owner_name: string | null;
   job_title: string | null;
   job_date: string | null;
   worker_name: string | null;
-  worker_email: string | null;
 }
 
 function isConfigured(value: string): boolean {
@@ -43,8 +41,25 @@ function firstRow(data: unknown): ResponseRow | null {
 }
 
 /** Gửi mail báo cho chủ job — chạy nền, mọi lỗi chỉ ghi log, không ảnh hưởng thao tác của AE. */
-async function notifyOwnerByEmail(row: ResponseRow): Promise<void> {
-  const to = (row.owner_email ?? "").trim();
+async function notifyOwnerByEmail(row: ResponseRow, admin: ReturnType<typeof getSupabaseAdmin>): Promise<void> {
+  if (!row.owner_id) return;
+  const { data: profile, error: profileError } = await admin
+    .from("profiles")
+    .select("email")
+    .eq("id", row.owner_id)
+    .maybeSingle();
+  if (profileError) {
+    console.error(`[CrewSync Response Mail] OWNER_PROFILE_LOOKUP_FAILED · owner=${row.owner_id} · ${profileError.message}`);
+  }
+  let to = typeof profile?.email === "string" ? profile.email.trim() : "";
+  if (!to) {
+    const { data, error } = await admin.auth.admin.getUserById(row.owner_id);
+    if (error) {
+      console.error(`[CrewSync Response Mail] OWNER_EMAIL_LOOKUP_FAILED · owner=${row.owner_id} · ${error.message}`);
+      return;
+    }
+    to = data.user.email?.trim() ?? "";
+  }
   if (!to) {
     console.error("[CrewSync Response Mail] OWNER_EMAIL_MISSING · chủ job chưa có email — bỏ qua gửi mail.");
     return;
@@ -57,7 +72,7 @@ async function notifyOwnerByEmail(row: ResponseRow): Promise<void> {
   }
 
   const accepted = row.response_status === "accepted";
-  const worker = row.worker_name?.trim() || row.worker_email || "AE";
+  const worker = row.worker_name?.trim() || "AE";
   const jobTitle = row.job_title?.trim() || "(job)";
   const dateLine = row.job_date ? formatDateVN(String(row.job_date).slice(0, 10)) : "";
   const subject = `[CrewSync] ${worker} ${accepted ? "đã nhận job" : "đã từ chối job"}: ${jobTitle}`;
@@ -125,7 +140,7 @@ export async function POST(request: Request): Promise<Response> {
   const admin = getSupabaseAdmin();
   const reason = typeof body.reason === "string" ? body.reason.trim().slice(0, 300) : "";
 
-  const { data, error } = await supabase.rpc("crew_respond_assignment", {
+  const { data, error } = await supabase.rpc("crew_respond_assignment_by_contact", {
     p_assignment_id: assignmentId,
     p_response: response,
     p_reason: reason || null,
@@ -142,12 +157,12 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   after(async () => {
-    await notifyOwnerByEmail(row);
+    await notifyOwnerByEmail(row, admin);
   });
 
   if (row.owner_id && row.owner_id !== authResult.auth.userId) {
     const accepted = row.response_status === "accepted";
-    const worker = row.worker_name?.trim() || row.worker_email || "AE";
+    const worker = row.worker_name?.trim() || "AE";
     const jobTitle = row.job_title?.trim() || "(job)";
     const dateLabel = row.job_date ? formatDateVN(String(row.job_date).slice(0, 10)) : "Chưa có ngày";
     const statusLabel = accepted ? "Đã đồng ý nhận" : "Đã từ chối";
@@ -159,7 +174,7 @@ export async function POST(request: Request): Promise<Response> {
       recipient_id: row.owner_id,
       actor_id: authResult.auth.userId,
       actor_name: row.worker_name,
-      actor_email: row.worker_email,
+      actor_email: null,
       type: "assignment_response",
       title: `${worker} ${accepted ? "đã đồng ý nhận" : "đã từ chối"} job`,
       body: bodyLines.join(" · "),

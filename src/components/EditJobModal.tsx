@@ -1021,7 +1021,7 @@ export default function EditJobModal({ job = null, initialDate, onClose, onSaved
                           type="email"
                           inputMode="email"
                           aria-label="Email AE"
-                          placeholder="Email AE (để kiểm tra trùng lịch)"
+                          placeholder="Email AE (không bắt buộc)"
                           className={cn(inputCls, "py-2 text-[15px]")}
                           value={r.worker_email}
                           onChange={(e) => handleEmailChange(r, e.target.value)}

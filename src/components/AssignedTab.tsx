@@ -49,7 +49,7 @@ function rangeLabel(row: AssignedJob): string {
 }
 
 export default function AssignedTab({ active, toast }: AssignedTabProps) {
-  const { jobs, userEmail } = useCrewData();
+  const { jobs } = useCrewData();
   const [rows, setRows] = useState<AssignedJob[]>([]);
   const [responses, setResponses] = useState<AssignmentResponse[]>([]);
   const [loading, setLoading] = useState(true);
@@ -206,7 +206,7 @@ export default function AssignedTab({ active, toast }: AssignedTabProps) {
         <div>
           <h2 className="text-xl font-extrabold tracking-tight text-stone-900">Job đi phụ</h2>
           <p className="mt-0.5 text-sm text-stone-500">
-            Những job chủ job đã phân công cho bạn{userEmail ? ` (${userEmail})` : ""}.
+            Những job được phân công cho tài khoản của bạn bằng số điện thoại hoặc email.
           </p>
         </div>
         <button
@@ -273,11 +273,7 @@ export default function AssignedTab({ active, toast }: AssignedTabProps) {
             icon={Briefcase}
             tone="sky"
             title="Chưa có job đi phụ nào"
-            description={
-              userEmail
-                ? `Khi chủ job phân công cho email ${userEmail} của bạn, job sẽ xuất hiện tại đây kèm lịch, địa chỉ, vai trò và tiền công.`
-                : "Khi chủ job phân công job cho email của bạn, job sẽ xuất hiện tại đây."
-            }
+            description="Job được phân công cho số điện thoại hoặc email gắn với tài khoản của bạn sẽ xuất hiện tại đây."
           />
         )
       ) : (
@@ -341,11 +337,10 @@ export default function AssignedTab({ active, toast }: AssignedTabProps) {
 
                   <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
                     <div className="flex items-center gap-2.5 rounded-2xl bg-stone-50 px-3 py-2.5 ring-1 ring-inset ring-stone-100">
-                      <Avatar name={row.ownerName ?? row.ownerEmail} size="sm" />
+                      <Avatar name={row.ownerName} size="sm" />
                       <div className="min-w-0">
                         <p className="text-[11px] font-semibold uppercase tracking-wide text-stone-400">Chủ job</p>
                         <p className="truncate text-sm font-bold text-stone-900">{row.ownerName || "Chủ job"}</p>
-                        {row.ownerEmail ? <p className="truncate text-xs text-stone-500">{row.ownerEmail}</p> : null}
                       </div>
                     </div>
 
