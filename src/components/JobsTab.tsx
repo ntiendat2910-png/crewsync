@@ -1,0 +1,759 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import {
+  AlertTriangle,
+  CalendarDays,
+  Check,
+  CheckCircle2,
+  Clock,
+  Copy,
+  FileSpreadsheet,
+  Mail,
+  MapPin,
+  Navigation,
+  Pencil,
+  Plus,
+  Receipt,
+  RefreshCw,
+  Send,
+  StickyNote,
+  Trash2,
+  TrendingUp,
+  Users,
+  Wallet,
+} from "lucide-react";
+import { useCrewData } from "./CrewDataProvider";
+import EditJobModal from "./EditJobModal";
+import ImportSheetModal from "./ImportSheetModal";
+import JobCalendar from "./JobCalendar";
+import JobDeleteDialog from "./JobDeleteDialog";
+import JobEmailApproval, { type JobEmailTarget } from "./JobEmailApproval";
+import GoogleCalendarModal from "./GoogleCalendarModal";
+import QuickGmailModal from "./QuickGmailModal";
+import SeedCard from "./SeedCard";
+import { Avatar, Badge, btnPrimary, btnSecondary, btnSoft, EmptyState, JobStatusBadge, Spinner } from "./ui";
+import { fetchMyAssignedJobs, updateAssignmentPayment } from "@/lib/db";
+import { notifyGoogleCalendarPush } from "@/lib/googleCalendarClient";
+import { getSupabase } from "@/lib/supabase";
+import type { AssignedJob, Assignment, CrewMember, JobWithAssignments } from "@/lib/types";
+import {
+  buildCleanScheduleText,
+  buildMapsUrl,
+  cn,
+  copyToClipboard,
+  errorMessage,
+  formatDateVN,
+  formatMoney,
+  isCancelledStatus,
+  isNegotiatedPackage,
+  jobEndDate,
+  parseTimeStart,
+  todayVN,
+} from "@/lib/utils";
+
+type Filter = "upcoming" | "all" | "past";
+type ViewMode = "calendar" | "list";
+
+interface JobsTabProps {
+  onEditJob: (jobId: string) => void;
+  toast: (message: string, tone?: "ok" | "err") => void;
+}
+
+function dateRangeLabel(job: JobWithAssignments): string {
+  if (job.end_date && job.end_date !== job.job_date) {
+    return `${formatDateVN(job.job_date)} → ${formatDateVN(job.end_date)}`;
+  }
+  return formatDateVN(job.job_date);
+}
+
+function OwnerJobCard({
+  job,
+  crew,
+  today,
+  onEdit,
+  onDelete,
+  onTogglePayment,
+  onApproveEmail,
+  onQuickGmail,
+  payingId,
+  toast,
+}: {
+  job: JobWithAssignments;
+  crew: CrewMember[];
+  today: string;
+  onEdit: (jobId: string) => void;
+  onDelete: (job: JobWithAssignments) => void;
+  onTogglePayment: (assignmentId: string, current: string) => void;
+  onApproveEmail: (job: JobWithAssignments, assignment: Assignment) => void;
+  onQuickGmail: (job: JobWithAssignments, assignment: Assignment) => void;
+  payingId: string | null;
+  toast: (message: string, tone?: "ok" | "err") => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const maps = buildMapsUrl(job.location, job.maps_url);
+  const endDate = jobEndDate(job);
+  const ongoing = job.job_date <= today && endDate >= today;
+  const past = endDate < today;
+  const totalWage = job.assignments.reduce((sum, a) => sum + a.total_wage, 0);
+  const receivable = Math.max(job.total_price - job.deposit, 0);
+
+  const handleCopy = async () => {
+    const ok = await copyToClipboard(buildCleanScheduleText(job, crew));
+    if (ok) {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } else {
+      toast("Không copy được. Hãy thử lại trên trình duyệt khác.", "err");
+    }
+  };
+
+  const stats = [
+    { label: "Giá trị job", value: job.total_price, strong: true },
+    { label: "Đã cọc", value: job.deposit },
+    { label: "Còn thu", value: receivable },
+    { label: "Chi phí khác", value: job.other_expenses },
+  ];
+
+  return (
+    <article className={cn("overflow-hidden rounded-3xl bg-white shadow-sm ring-1 transition", ongoing ? "ring-2 ring-orange-400" : "ring-stone-200", past ? "opacity-90" : "")}>
+      <div className="px-4 pb-4 pt-4 sm:px-5">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <h3 className="text-base font-bold leading-snug text-stone-900 sm:text-lg">{job.title}</h3>
+              {job.status ? <JobStatusBadge status={job.status} /> : null}
+              {job.needs_details ? (
+                <Badge tone="amber" icon={AlertTriangle}>Từ Google Lịch — chờ bổ sung giá/AE</Badge>
+              ) : null}
+              {ongoing ? <Badge tone="orange">Hôm nay</Badge> : null}
+            </div>
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-stone-600">
+              <span className="inline-flex items-center gap-1.5">
+                <CalendarDays size={15} className="shrink-0 text-orange-500" />
+                {dateRangeLabel(job)}
+              </span>
+              {job.time_range ? (
+                <span className="inline-flex items-center gap-1.5">
+                  <Clock size={15} className="shrink-0 text-orange-500" />
+                  {job.time_range}
+                </span>
+              ) : null}
+            </div>
+          </div>
+          <div className="hidden shrink-0 text-right sm:block">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-stone-400">Giá trị job</p>
+            <p className="text-lg font-extrabold tabular-nums text-stone-900">{formatMoney(job.total_price)}</p>
+          </div>
+        </div>
+
+        <div className="mt-2.5 flex flex-wrap items-center gap-2">
+          {job.location ? (
+            <span className="inline-flex min-w-0 items-center gap-1.5 text-sm text-stone-700">
+              <MapPin size={15} className="shrink-0 text-stone-400" />
+              <span className="break-words">{job.location}</span>
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 text-sm italic text-stone-400">
+              <MapPin size={15} className="shrink-0" />
+              Chưa có địa chỉ
+            </span>
+          )}
+          {job.area_code ? <Badge tone="stone">Khu vực {job.area_code}</Badge> : null}
+          {job.package_code ? (
+            isNegotiatedPackage(job.package_code) ? (
+              <Badge tone="stone">Gói THỎA THUẬN</Badge>
+            ) : (
+              <Badge tone="orange">Gói {job.package_code}</Badge>
+            )
+          ) : null}
+        </div>
+
+        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {stats.map((s) => (
+            <div key={s.label} className="rounded-xl bg-stone-50 px-3 py-2 ring-1 ring-inset ring-stone-100">
+              <p className="text-[11px] font-medium text-stone-500">{s.label}</p>
+              <p className={cn("text-sm font-bold tabular-nums", s.strong ? "text-stone-900" : "text-stone-700")}>
+                {formatMoney(s.value)}
+              </p>
+            </div>
+          ))}
+        </div>
+
+        <div className="mt-3 rounded-2xl bg-stone-50/80 p-3 ring-1 ring-inset ring-stone-100">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-stone-500">
+              <Users size={14} /> Nhân sự AE ({job.assignments.length})
+            </p>
+            <p className="text-xs font-semibold text-stone-600">
+              Tổng công: <span className="tabular-nums text-orange-700">{formatMoney(totalWage)}</span>
+            </p>
+          </div>
+
+          {job.assignments.length === 0 ? (
+            <p className="mt-2 text-sm text-stone-500">Chưa phân công AE. Bấm “Chỉnh sửa” để thêm ekip.</p>
+          ) : (
+            <ul className="mt-2 space-y-1.5">
+              {job.assignments.map((a) => {
+                const paid = a.payment_status === "Đã trả";
+                const busy = payingId === a.id;
+                const meta = [a.role, a.quantity > 1 ? `SL ${a.quantity}` : null, a.notes].filter(Boolean).join(" · ");
+                return (
+                  <li key={a.id} className="flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-xl bg-white px-2.5 py-2 ring-1 ring-stone-100">
+                    <Avatar name={a.worker_name ?? a.worker_email} size="sm" />
+                    <div className="min-w-0 flex-1 basis-32">
+                      <p className="truncate text-sm font-semibold text-stone-900">{a.worker_name || a.worker_email || "AE"}</p>
+                      <p className="truncate text-xs text-stone-500">{meta || "—"}</p>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                        {a.worker_email ? (
+                          <>
+                            {a.email_sent_at ? (
+                              <Badge tone="emerald" icon={CheckCircle2}>
+                                Đã gửi mail
+                              </Badge>
+                            ) : null}
+                            <button
+                              type="button"
+                              onClick={() => onApproveEmail(job, a)}
+                              className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-1 text-[11px] font-bold text-sky-700 ring-1 ring-inset ring-sky-200 transition hover:bg-sky-100 active:scale-95"
+                              title="Xem lại và duyệt gửi mail thông báo lịch cho AE"
+                            >
+                              <Send size={11} /> {a.email_sent_at ? "Gửi lại mail" : "Duyệt gửi mail"}
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <Badge tone="amber" icon={AlertTriangle}>
+                              Thiếu Gmail — chưa đồng bộ sang AE
+                            </Badge>
+                            <button
+                              type="button"
+                              onClick={() => onQuickGmail(job, a)}
+                              className="inline-flex items-center gap-1 rounded-full bg-orange-50 px-2 py-1 text-[11px] font-bold text-orange-700 ring-1 ring-inset ring-orange-200 transition hover:bg-orange-100 active:scale-95"
+                              title="Bổ sung Gmail để đồng bộ lịch sang tài khoản AE"
+                            >
+                              <Mail size={11} /> + Bổ sung Gmail
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                    <p className="shrink-0 text-sm font-bold tabular-nums text-stone-900">
+                      {formatMoney(a.total_wage)}
+                      {a.quantity > 1 ? (
+                        <span className="ml-1 text-[11px] font-medium text-stone-400">
+                          ({a.quantity} × {formatMoney(a.unit_price)})
+                        </span>
+                      ) : null}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => onTogglePayment(a.id, a.payment_status)}
+                      disabled={busy}
+                      title="Bấm để đổi nhanh trạng thái thanh toán"
+                      className={cn(
+                        "inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs font-bold ring-1 ring-inset transition active:scale-95 disabled:opacity-60",
+                        paid
+                          ? "bg-emerald-50 text-emerald-700 ring-emerald-200 hover:bg-emerald-100"
+                          : "bg-amber-50 text-amber-800 ring-amber-200 hover:bg-amber-100"
+                      )}
+                    >
+                      {busy ? <Spinner size={13} /> : paid ? <CheckCircle2 size={14} /> : <Clock size={14} />}
+                      {paid ? "Đã trả" : "Chưa trả"}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+
+        {job.notes ? (
+          <p className="mt-3 flex items-start gap-1.5 text-sm leading-relaxed text-stone-600">
+            <StickyNote size={15} className="mt-0.5 shrink-0 text-stone-400" />
+            <span className="break-words">{job.notes}</span>
+          </p>
+        ) : null}
+
+        <div className="mt-4 flex flex-wrap gap-2">
+          <button type="button" onClick={() => onEdit(job.id)} className={cn(btnSoft, "h-10 flex-1 sm:flex-none")}>
+            <Pencil size={15} /> Chỉnh sửa
+          </button>
+          {maps ? (
+            <a
+              href={maps}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={cn(btnPrimary, "h-10 flex-1 sm:flex-none")}
+            >
+              <Navigation size={15} /> Chỉ đường Google Maps
+            </a>
+          ) : (
+            <button type="button" disabled className={cn(btnSecondary, "h-10 flex-1 sm:flex-none")}>
+              <Navigation size={15} /> Chưa có địa chỉ
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleCopy}
+            className={cn(
+              "inline-flex h-10 items-center justify-center gap-1.5 rounded-xl px-3 text-sm font-semibold shadow-sm ring-1 ring-inset transition active:scale-[0.98] sm:flex-none",
+              copied
+                ? "bg-emerald-600 text-white ring-emerald-600"
+                : "bg-white text-stone-800 ring-stone-300 hover:bg-stone-50"
+            )}
+          >
+            {copied ? <Check size={15} /> : <Copy size={15} />}
+            {copied ? "Đã copy lịch sạch" : "Copy lịch sạch"}
+          </button>
+          <button
+            type="button"
+            onClick={() => onDelete(job)}
+            title="Xóa job"
+            aria-label={`Xóa job ${job.title}`}
+            className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-rose-50 text-rose-600 ring-1 ring-inset ring-rose-200 transition hover:bg-rose-100 active:scale-95"
+          >
+            <Trash2 size={16} />
+          </button>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+export default function JobsTab({ onEditJob, toast }: JobsTabProps) {
+  const { jobs, crew, profile, loading, error, reload } = useCrewData();
+  const [view, setView] = useState<ViewMode>("calendar");
+  const [filter, setFilter] = useState<Filter>("upcoming");
+  const [monthFilter, setMonthFilter] = useState<string>("all");
+  const [payingId, setPayingId] = useState<string | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [createFor, setCreateFor] = useState<{ date: string } | null>(null);
+  const [includeAssigned, setIncludeAssigned] = useState(true);
+  const [assignedRows, setAssignedRows] = useState<AssignedJob[]>([]);
+  const [loadingAssigned, setLoadingAssigned] = useState(false);
+  const [assignedError, setAssignedError] = useState<string | null>(null);
+  const [emailTargets, setEmailTargets] = useState<JobEmailTarget[]>([]);
+  const [quickGmail, setQuickGmail] = useState<JobEmailTarget | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<JobWithAssignments | null>(null);
+  const [gcalOpen, setGcalOpen] = useState(false);
+
+  const today = todayVN();
+  const todayMonth = today.slice(0, 7);
+
+  // Tải job đi phụ khi bật gộp vào lịch tháng; `jobs` đổi tham chiếu mỗi lần reload dữ liệu chung.
+  useEffect(() => {
+    if (!includeAssigned) return;
+    let alive = true;
+    (async () => {
+      await Promise.resolve();
+      if (!alive) return;
+      setLoadingAssigned(true);
+      try {
+        const data = await fetchMyAssignedJobs(getSupabase());
+        if (!alive) return;
+        setAssignedRows(data);
+        setAssignedError(null);
+      } catch (e) {
+        if (alive) setAssignedError(errorMessage(e));
+      } finally {
+        if (alive) setLoadingAssigned(false);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [includeAssigned, jobs]);
+
+  const summary = useMemo(() => {
+    let revenue = 0;
+    let crewCost = 0;
+    let other = 0;
+    let unpaid = 0;
+    let active = 0;
+    for (const j of jobs) {
+      if (isCancelledStatus(j.status)) continue;
+      active += 1;
+      revenue += j.total_price;
+      other += j.other_expenses;
+      for (const a of j.assignments) {
+        crewCost += a.total_wage;
+        if (a.payment_status !== "Đã trả") unpaid += a.total_wage;
+      }
+    }
+    return { revenue, crewCost, other, unpaid, active, net: revenue - crewCost - other };
+  }, [jobs]);
+
+  const monthOptions = useMemo(() => {
+    const set = new Set<string>([todayMonth]);
+    for (const j of jobs) set.add(j.job_date.slice(0, 7));
+    if (monthFilter !== "all") set.add(monthFilter);
+    return Array.from(set).sort((a, b) => b.localeCompare(a));
+  }, [jobs, todayMonth, monthFilter]);
+
+  const byMonth = useMemo(() => {
+    if (monthFilter === "all") return jobs;
+    return jobs.filter((j) => j.job_date.slice(0, 7) === monthFilter);
+  }, [jobs, monthFilter]);
+
+  const counts = useMemo(() => {
+    let upcoming = 0;
+    for (const j of byMonth) if (jobEndDate(j) >= today) upcoming += 1;
+    return { all: byMonth.length, upcoming, past: byMonth.length - upcoming };
+  }, [byMonth, today]);
+
+  const filtered = useMemo(() => {
+    const list = byMonth.filter((j) => {
+      const end = jobEndDate(j);
+      if (filter === "upcoming") return end >= today;
+      if (filter === "past") return end < today;
+      return true;
+    });
+    return [...list].sort((a, b) => {
+      if (a.job_date !== b.job_date) return a.job_date.localeCompare(b.job_date);
+      const ta = parseTimeStart(a.time_range) ?? "99:99";
+      const tb = parseTimeStart(b.time_range) ?? "99:99";
+      if (ta !== tb) return ta.localeCompare(tb);
+      return a.title.localeCompare(b.title);
+    });
+  }, [byMonth, filter, today]);
+
+  const handleTogglePayment = async (assignmentId: string, current: string) => {
+    if (payingId) return;
+    setPayingId(assignmentId);
+    const next = current === "Đã trả" ? "Chưa trả" : "Đã trả";
+    try {
+      await updateAssignmentPayment(getSupabase(), assignmentId, next);
+      notifyGoogleCalendarPush({ action: "push_assignment", assignment_id: assignmentId });
+      await reload();
+      toast(`Đã cập nhật công AE: ${next}.`, "ok");
+    } catch (e) {
+      toast(`Không cập nhật được thanh toán: ${errorMessage(e)}`, "err");
+    } finally {
+      setPayingId(null);
+    }
+  };
+
+  const kpis = [
+    {
+      label: "Tổng Doanh Thu",
+      value: summary.revenue,
+      icon: TrendingUp,
+      iconCls: "bg-sky-50 text-sky-700 ring-sky-200",
+      sub: `${summary.active} job đang tính`,
+    },
+    {
+      label: "Tiền Công AE",
+      value: summary.crewCost,
+      icon: Users,
+      iconCls: "bg-orange-50 text-orange-700 ring-orange-200",
+      sub: summary.unpaid > 0 ? `Còn nợ ${formatMoney(summary.unpaid)}` : "Đã trả đủ công",
+    },
+    {
+      label: "Chi Phí Khác",
+      value: summary.other,
+      icon: Receipt,
+      iconCls: "bg-amber-50 text-amber-700 ring-amber-200",
+      sub: "Quà · xăng · ăn uống",
+    },
+    {
+      label: "Thực Nhận",
+      value: summary.net,
+      icon: Wallet,
+      iconCls: "bg-emerald-50 text-emerald-700 ring-emerald-200",
+      sub: "Doanh thu − công AE − chi phí",
+    },
+  ];
+
+  const filters: Array<{ key: Filter; label: string; count: number }> = [
+    { key: "upcoming", label: "Sắp tới", count: counts.upcoming },
+    { key: "all", label: "Tất cả", count: counts.all },
+    { key: "past", label: "Đã qua", count: counts.past },
+  ];
+
+  const hasActiveListFilter = filter !== "upcoming" || monthFilter !== "all";
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-extrabold tracking-tight text-stone-900">Job của tôi</h2>
+          <p className="mt-0.5 text-sm text-stone-500">Lịch quay chụp, doanh thu, công AE và trạng thái thanh toán từng job.</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setCreateFor({ date: today })}
+            className={cn(btnPrimary, "h-10 px-3.5")}
+            title="Tạo job mới"
+          >
+            <Plus size={16} /> Tạo job
+          </button>
+          <button
+            type="button"
+            onClick={() => setImportOpen(true)}
+            className={cn(btnSecondary, "h-10 px-3.5")}
+            title="Nạp nhanh job từ file CSV / Google Sheet"
+          >
+            <FileSpreadsheet size={16} /> Import Sheet / CSV
+          </button>
+          <button
+            type="button"
+            onClick={() => void reload()}
+            disabled={loading}
+            className={cn(btnSecondary, "h-10 px-3.5")}
+            title="Tải lại dữ liệu"
+          >
+            <RefreshCw size={15} className={loading ? "animate-spin" : ""} /> Tải lại
+          </button>
+        </div>
+      </div>
+
+      {/* Chuyển chế độ xem */}
+      <div className="flex items-center justify-between gap-3">
+        <div className="inline-flex rounded-2xl bg-stone-100 p-1 ring-1 ring-inset ring-stone-200">
+          <button
+            type="button"
+            onClick={() => setView("calendar")}
+            aria-pressed={view === "calendar"}
+            className={cn(
+              "inline-flex h-10 items-center justify-center gap-1.5 rounded-xl px-4 text-sm font-bold transition active:scale-[0.98]",
+              view === "calendar" ? "bg-orange-600 text-white shadow-sm" : "text-stone-600 hover:bg-white/70 hover:text-stone-900"
+            )}
+          >
+            📅 Lịch tháng
+          </button>
+          <button
+            type="button"
+            onClick={() => setView("list")}
+            aria-pressed={view === "list"}
+            className={cn(
+              "inline-flex h-10 items-center justify-center gap-1.5 rounded-xl px-4 text-sm font-bold transition active:scale-[0.98]",
+              view === "list" ? "bg-orange-600 text-white shadow-sm" : "text-stone-600 hover:bg-white/70 hover:text-stone-900"
+            )}
+          >
+            📋 Danh sách
+          </button>
+        </div>
+        <button
+          type="button"
+          onClick={() => setGcalOpen(true)}
+          className={cn(btnSecondary, "h-10 px-3.5")}
+          title="Kết nối và đồng bộ 2 chiều Google Lịch"
+        >
+          <CalendarDays size={16} /> Google Lịch
+        </button>
+      </div>
+
+      {error ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-rose-50 px-4 py-3 text-sm text-rose-800 ring-1 ring-inset ring-rose-200">
+          <span className="inline-flex items-start gap-2">
+            <AlertTriangle size={17} className="mt-0.5 shrink-0 text-rose-600" />
+            Không tải được dữ liệu: {error}
+          </span>
+          <button type="button" onClick={() => void reload()} className={cn(btnSecondary, "h-9")}>
+            Thử lại
+          </button>
+        </div>
+      ) : null}
+
+      {loading && jobs.length === 0 ? (
+        <div className="space-y-3">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="h-44 animate-pulse rounded-3xl bg-stone-200/60" />
+          ))}
+        </div>
+      ) : view === "calendar" ? (
+        <>
+          {jobs.length === 0 && !error ? <SeedCard compact toast={toast} /> : null}
+          <JobCalendar
+            jobs={jobs}
+            assigned={assignedRows}
+            loadingAssigned={loadingAssigned}
+            assignedError={assignedError}
+            includeAssigned={includeAssigned}
+            onToggleAssigned={setIncludeAssigned}
+            onCreateJob={(date) => setCreateFor({ date })}
+            onEditJob={onEditJob}
+            onDeleteJob={setDeleteTarget}
+            crew={crew}
+            toast={toast}
+          />
+        </>
+      ) : jobs.length === 0 ? (
+        error ? null : <SeedCard toast={toast} />
+      ) : (
+        <>
+          <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
+            {kpis.map((k) => (
+              <div key={k.label} className="rounded-2xl bg-white p-3.5 shadow-sm ring-1 ring-stone-200 sm:p-4">
+                <div className="flex items-center gap-2">
+                  <span className={cn("grid h-8 w-8 shrink-0 place-items-center rounded-xl ring-1 ring-inset", k.iconCls)}>
+                    <k.icon size={16} />
+                  </span>
+                  <p className="text-xs font-semibold text-stone-500 sm:text-[13px]">{k.label}</p>
+                </div>
+                <p
+                  className={cn(
+                    "mt-2.5 text-lg font-extrabold tabular-nums tracking-tight sm:text-xl",
+                    k.label === "Thực Nhận" && k.value < 0 ? "text-rose-600" : "text-stone-900"
+                  )}
+                >
+                  {loading ? "…" : formatMoney(k.value)}
+                </p>
+                <p className="mt-0.5 text-[11px] leading-snug text-stone-500">{k.sub}</p>
+              </div>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="no-scrollbar -mx-1 flex flex-1 gap-1.5 overflow-x-auto px-1 pb-0.5">
+              {filters.map((f) => (
+                <button
+                  key={f.key}
+                  type="button"
+                  onClick={() => setFilter(f.key)}
+                  className={cn(
+                    "inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold ring-1 ring-inset transition",
+                    filter === f.key
+                      ? "bg-stone-900 text-white ring-stone-900"
+                      : "bg-white text-stone-600 ring-stone-200 hover:bg-stone-50"
+                  )}
+                >
+                  {f.label}
+                  <span
+                    className={cn(
+                      "rounded-full px-1.5 py-0.5 text-[11px] font-bold tabular-nums",
+                      filter === f.key ? "bg-white/15 text-white" : "bg-stone-100 text-stone-500"
+                    )}
+                  >
+                    {f.count}
+                  </span>
+                </button>
+              ))}
+            </div>
+            <select
+              value={monthFilter}
+              onChange={(e) => setMonthFilter(e.target.value)}
+              aria-label="Lọc theo tháng"
+              className="h-9 shrink-0 cursor-pointer rounded-full border border-stone-300 bg-white px-3.5 text-sm font-semibold text-stone-700 shadow-sm outline-none transition focus:border-orange-500 focus:ring-[3px] focus:ring-orange-500/15"
+            >
+              <option value="all">Tất cả tháng</option>
+              {monthOptions.map((m) => (
+                <option key={m} value={m}>
+                  Tháng {m.slice(5, 7)}/{m.slice(0, 4)}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {filtered.length === 0 ? (
+            <EmptyState
+              icon={CalendarDays}
+              tone="stone"
+              title={monthFilter !== "all" ? `Không có job trong tháng ${monthFilter.slice(5, 7)}/${monthFilter.slice(0, 4)}` : "Không có job trong mục này"}
+              description={
+                monthFilter !== "all"
+                  ? "Thử chọn tháng khác hoặc xem tất cả các tháng."
+                  : filter === "upcoming"
+                    ? "Bạn không có lịch quay chụp nào sắp tới. Có thể bấm “Tạo job” hoặc nhờ Trợ lý AI tạo job mới."
+                    : "Chưa có job nào đã qua."
+              }
+              action={
+                hasActiveListFilter ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFilter("upcoming");
+                      setMonthFilter("all");
+                    }}
+                    className={btnSoft}
+                  >
+                    Xem lịch sắp tới
+                  </button>
+                ) : undefined
+              }
+            />
+          ) : (
+            <div className="space-y-3">
+              {filtered.map((job) => (
+                <OwnerJobCard
+                  key={job.id}
+                  job={job}
+                  crew={crew}
+                  today={today}
+                  onEdit={onEditJob}
+                  onDelete={setDeleteTarget}
+                  onTogglePayment={handleTogglePayment}
+                  onApproveEmail={(j, a) => setEmailTargets([{ job: j, assignment: a }])}
+                  onQuickGmail={(j, a) => setQuickGmail({ job: j, assignment: a })}
+                  payingId={payingId}
+                  toast={toast}
+                />
+              ))}
+            </div>
+          )}
+        </>
+      )}
+
+      {importOpen ? <ImportSheetModal onClose={() => setImportOpen(false)} toast={toast} /> : null}
+
+      {createFor ? (
+        <EditJobModal
+          key={`create-${createFor.date}`}
+          initialDate={createFor.date}
+          onClose={() => setCreateFor(null)}
+          onSaved={reload}
+          onCreated={(created) => {
+            const withEmail = created.assignments.filter((a) => a.worker_email);
+            if (withEmail.length > 0) {
+              setEmailTargets(withEmail.map((a) => ({ job: created, assignment: a })));
+            }
+          }}
+          toast={toast}
+        />
+      ) : null}
+
+      {quickGmail ? (
+        <QuickGmailModal
+          key={quickGmail.assignment.id}
+          job={quickGmail.job}
+          assignment={quickGmail.assignment}
+          onClose={() => setQuickGmail(null)}
+          onDone={async (updated) => {
+            const targetJob = quickGmail.job;
+            setQuickGmail(null);
+            await reload();
+            setEmailTargets([{ job: targetJob, assignment: updated }]);
+          }}
+          toast={toast}
+        />
+      ) : null}
+
+      {emailTargets.length > 0 ? (
+        <JobEmailApproval
+          key={`${emailTargets[0]?.assignment.id ?? "mail"}-${emailTargets.length}`}
+          targets={emailTargets}
+          ownerName={profile?.full_name}
+          onClose={() => setEmailTargets([])}
+          onSent={reload}
+          toast={toast}
+        />
+      ) : null}
+
+      {deleteTarget ? (
+        <JobDeleteDialog
+          key={deleteTarget.id}
+          job={deleteTarget}
+          onClose={() => setDeleteTarget(null)}
+          onDone={async () => {
+            await reload();
+          }}
+          toast={toast}
+        />
+      ) : null}
+
+      {gcalOpen ? <GoogleCalendarModal onClose={() => setGcalOpen(false)} toast={toast} /> : null}
+    </div>
+  );
+}
