@@ -1,10 +1,14 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type {
+  AppNotification,
   AssignedJob,
   Assignment,
+  AssignmentResponse,
+  AssignmentResponseStatus,
   AvailabilityResult,
   CrewMember,
   Job,
+  JobPaymentStatus,
   JobWithAssignments,
   MutualBalance,
   PaymentStatus,
@@ -80,6 +84,16 @@ function mapPriceRow(row: Record<string, unknown>): PriceItem {
   };
 }
 
+export function normalizeJobPaymentStatus(value: unknown): JobPaymentStatus {
+  const v = asText(value)?.toLowerCase();
+  return v === "deposited" || v === "paid" ? v : "unpaid";
+}
+
+export function normalizeResponseStatus(value: unknown): AssignmentResponseStatus {
+  const v = asText(value)?.toLowerCase();
+  return v === "accepted" || v === "declined" ? v : "pending";
+}
+
 function mapJobRow(row: Record<string, unknown>): Job {
   return {
     id: String(row.id ?? ""),
@@ -95,6 +109,8 @@ function mapJobRow(row: Record<string, unknown>): Job {
     total_price: toNumber(row.total_price),
     deposit: toNumber(row.deposit),
     other_expenses: toNumber(row.other_expenses),
+    commission_amount: toNumber(row.commission_amount),
+    payment_status: normalizeJobPaymentStatus(row.payment_status),
     status: asText(row.status),
     notes: asText(row.notes),
     calendar_event_id: asText(row.calendar_event_id),
@@ -118,6 +134,9 @@ function mapAssignmentRow(row: Record<string, unknown>): Assignment {
     payment_status: asText(row.payment_status) ?? "Chưa trả",
     notes: asText(row.notes),
     email_sent_at: asText(row.email_sent_at),
+    response_status: normalizeResponseStatus(row.response_status),
+    decline_reason: asText(row.decline_reason),
+    hidden_by_crew: row.hidden_by_crew === true,
   };
 }
 
@@ -303,6 +322,7 @@ export function normalizeAssignedRows(data: unknown): AssignedJob[] {
       return {
         key: assignmentId ?? (rawId && rawId !== jobId ? rawId : `${jobId || "row"}-${index}`),
         jobId,
+        assignmentId: assignmentId ?? (rawId && rawId !== jobId ? rawId : null),
         title: asText(pick(row, ["title", "job_title", "job_name", "name"])) ?? "(Chưa đặt tên job)",
         jobDate: (asText(pick(row, ["job_date", "date", "start_date", "job_day"])) ?? "").slice(0, 10) || null,
         endDate: (asText(pick(row, ["end_date", "finish_date", "job_end_date"])) ?? "").slice(0, 10) || null,
@@ -332,6 +352,77 @@ export async function fetchMyAssignedJobs(supabase: SupabaseClient): Promise<Ass
   const { data, error } = await supabase.rpc("get_my_assigned_jobs");
   if (error) throw dbError("RPC_MY_ASSIGNED_JOBS", "rpc get_my_assigned_jobs", error);
   return normalizeAssignedRows(data);
+}
+
+function mapAssignmentResponseRow(row: Record<string, unknown>): AssignmentResponse {
+  return {
+    assignment_id: String(row.assignment_id ?? ""),
+    job_id: String(row.job_id ?? ""),
+    response_status: normalizeResponseStatus(row.response_status),
+    decline_reason: asText(row.decline_reason),
+    hidden_by_crew: row.hidden_by_crew === true,
+  };
+}
+
+/** Phản hồi (đồng ý / từ chối / đã ẩn) của chính AE cho các phân công gắn với email đăng nhập. */
+export async function fetchMyAssignmentResponses(supabase: SupabaseClient): Promise<AssignmentResponse[]> {
+  const { data, error } = await supabase.rpc("get_my_assignment_responses");
+  if (error) throw dbError("RPC_MY_ASSIGNMENT_RESPONSES", "rpc get_my_assignment_responses", error);
+  const rows = Array.isArray(data) ? (data as Record<string, unknown>[]) : [];
+  return rows.filter(Boolean).map(mapAssignmentResponseRow);
+}
+
+function mapNotificationRow(row: Record<string, unknown>): AppNotification {
+  return {
+    id: String(row.id ?? ""),
+    recipient_id: String(row.recipient_id ?? ""),
+    actor_id: asText(row.actor_id),
+    actor_name: asText(row.actor_name),
+    actor_email: asText(row.actor_email),
+    type: asText(row.type) ?? "assignment_response",
+    title: asText(row.title) ?? "Thông báo",
+    body: asText(row.body),
+    job_id: asText(row.job_id),
+    assignment_id: asText(row.assignment_id),
+    is_read: row.is_read === true,
+    created_at: asText(row.created_at) ?? "",
+  };
+}
+
+export async function fetchNotifications(
+  supabase: SupabaseClient,
+  userId: string,
+  limit = 30
+): Promise<{ items: AppNotification[]; unread: number }> {
+  const [listRes, countRes] = await Promise.all([
+    supabase
+      .from("notifications")
+      .select("*")
+      .eq("recipient_id", userId)
+      .order("created_at", { ascending: false })
+      .limit(limit),
+    supabase.from("notifications").select("id", { count: "exact", head: true }).eq("recipient_id", userId).eq("is_read", false),
+  ]);
+  if (listRes.error) throw dbError("DB_NOTIFICATIONS", "select notifications", listRes.error);
+  if (countRes.error) throw dbError("DB_NOTIFICATIONS", "count unread notifications", countRes.error);
+  return {
+    items: ((listRes.data ?? []) as Record<string, unknown>[]).map(mapNotificationRow),
+    unread: countRes.count ?? 0,
+  };
+}
+
+export async function markNotificationRead(supabase: SupabaseClient, id: string): Promise<void> {
+  const { error } = await supabase.from("notifications").update({ is_read: true }).eq("id", id);
+  if (error) throw dbError("DB_NOTIFICATIONS_UPDATE", "update notifications.is_read", error);
+}
+
+export async function markAllNotificationsRead(supabase: SupabaseClient, userId: string): Promise<void> {
+  const { error } = await supabase
+    .from("notifications")
+    .update({ is_read: true })
+    .eq("recipient_id", userId)
+    .eq("is_read", false);
+  if (error) throw dbError("DB_NOTIFICATIONS_UPDATE", "update notifications.is_read (all)", error);
 }
 
 export async function seedInitialData(supabase: SupabaseClient): Promise<void> {
@@ -421,6 +512,44 @@ export async function updateAssignmentPayment(
 ): Promise<void> {
   const { error } = await supabase.from("assignments").update({ payment_status: status }).eq("id", assignmentId);
   if (error) throw dbError("DB_ASSIGNMENTS_UPDATE", "update assignments.payment_status", error);
+}
+
+/** Đổi nhanh trạng thái thanh toán của job (Chưa trả tiền / Đã cọc / Đã trả đủ). */
+export async function updateJobPaymentStatus(
+  supabase: SupabaseClient,
+  jobId: string,
+  ownerId: string,
+  status: JobPaymentStatus
+): Promise<void> {
+  const { data, error } = await supabase
+    .from("jobs")
+    .update({ payment_status: status })
+    .eq("id", jobId)
+    .eq("owner_id", ownerId)
+    .select("id");
+  if (error) throw dbError("DB_JOBS_UPDATE", "update jobs.payment_status", error);
+  if (!data || data.length === 0) {
+    throw new DbError("DB_JOBS_UPDATE", "Không tìm thấy job hoặc bạn không có quyền cập nhật job này.");
+  }
+}
+
+/** Lưu tiền hoa hồng / chiết khấu của job — chỉ chủ job thấy được. */
+export async function updateJobCommission(
+  supabase: SupabaseClient,
+  jobId: string,
+  ownerId: string,
+  amount: number
+): Promise<void> {
+  const { data, error } = await supabase
+    .from("jobs")
+    .update({ commission_amount: Math.max(0, Math.round(amount)) })
+    .eq("id", jobId)
+    .eq("owner_id", ownerId)
+    .select("id");
+  if (error) throw dbError("DB_JOBS_UPDATE", "update jobs.commission_amount", error);
+  if (!data || data.length === 0) {
+    throw new DbError("DB_JOBS_UPDATE", "Không tìm thấy job hoặc bạn không có quyền cập nhật job này.");
+  }
 }
 
 export interface CrewInput {

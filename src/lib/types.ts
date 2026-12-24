@@ -33,6 +33,24 @@ export interface PriceItem {
   unit: string | null;
 }
 
+export type JobPaymentStatus = "unpaid" | "deposited" | "paid";
+
+export const JOB_PAYMENT_LABELS: Record<JobPaymentStatus, string> = {
+  unpaid: "Chưa trả tiền",
+  deposited: "Đã cọc",
+  paid: "Đã trả đủ",
+};
+
+export const JOB_PAYMENT_ORDER: JobPaymentStatus[] = ["unpaid", "deposited", "paid"];
+
+export type AssignmentResponseStatus = "pending" | "accepted" | "declined";
+
+export const RESPONSE_LABELS: Record<AssignmentResponseStatus, string> = {
+  pending: "Chờ nhận",
+  accepted: "Đã nhận",
+  declined: "Đã từ chối",
+};
+
 export interface Job {
   id: string;
   owner_id: string;
@@ -47,6 +65,8 @@ export interface Job {
   total_price: number;
   deposit: number;
   other_expenses: number;
+  commission_amount: number;
+  payment_status: JobPaymentStatus;
   status: string | null;
   notes: string | null;
   calendar_event_id: string | null;
@@ -73,6 +93,9 @@ export interface Assignment {
   payment_status: PaymentStatus | string;
   notes: string | null;
   email_sent_at?: string | null;
+  response_status: AssignmentResponseStatus;
+  decline_reason: string | null;
+  hidden_by_crew: boolean;
 }
 
 export interface JobWithAssignments extends Job {
@@ -83,6 +106,7 @@ export interface JobWithAssignments extends Job {
 export interface AssignedJob {
   key: string;
   jobId: string;
+  assignmentId: string | null;
   title: string;
   jobDate: string | null;
   endDate: string | null;
@@ -100,6 +124,30 @@ export interface AssignedJob {
   paymentStatus: string;
   notes: string | null;
   jobNotes: string | null;
+}
+
+/** Row from `get_my_assignment_responses()` — phản hồi của chính AE cho từng phân công. */
+export interface AssignmentResponse {
+  assignment_id: string;
+  job_id: string;
+  response_status: AssignmentResponseStatus;
+  decline_reason: string | null;
+  hidden_by_crew: boolean;
+}
+
+export interface AppNotification {
+  id: string;
+  recipient_id: string;
+  actor_id: string | null;
+  actor_name: string | null;
+  actor_email: string | null;
+  type: string;
+  title: string;
+  body: string | null;
+  job_id: string | null;
+  assignment_id: string | null;
+  is_read: boolean;
+  created_at: string;
 }
 
 export interface MutualBalance {

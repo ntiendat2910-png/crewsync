@@ -11,14 +11,19 @@ import {
   Navigation,
   RefreshCw,
   StickyNote,
+  ThumbsDown,
+  ThumbsUp,
+  Trash2,
   UserRound,
   Wallet,
+  XCircle,
 } from "lucide-react";
 import { useCrewData } from "./CrewDataProvider";
-import { Avatar, Badge, btnPrimary, btnSecondary, EmptyState, JobStatusBadge, Spinner } from "./ui";
-import { fetchMyAssignedJobs } from "@/lib/db";
+import { Avatar, Badge, btnPrimary, btnSecondary, EmptyState, JobStatusBadge, ResponseBadge, Spinner } from "./ui";
+import { fetchMyAssignedJobs, fetchMyAssignmentResponses } from "@/lib/db";
+import { hideAssignmentFromCrew, respondToAssignment } from "@/lib/assignmentResponse";
 import { getSupabase } from "@/lib/supabase";
-import type { AssignedJob } from "@/lib/types";
+import type { AssignedJob, AssignmentResponse, AssignmentResponseStatus } from "@/lib/types";
 import {
   buildMapsUrl,
   cn,
@@ -32,6 +37,7 @@ import {
 
 interface AssignedTabProps {
   active: boolean;
+  toast: (message: string, tone?: "ok" | "err") => void;
 }
 
 function rangeLabel(row: AssignedJob): string {
@@ -42,12 +48,16 @@ function rangeLabel(row: AssignedJob): string {
   return formatDateVN(row.jobDate);
 }
 
-export default function AssignedTab({ active }: AssignedTabProps) {
+export default function AssignedTab({ active, toast }: AssignedTabProps) {
   const { jobs, userEmail } = useCrewData();
   const [rows, setRows] = useState<AssignedJob[]>([]);
+  const [responses, setResponses] = useState<AssignmentResponse[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [decliningKey, setDecliningKey] = useState<string | null>(null);
+  const [declineReason, setDeclineReason] = useState("");
 
   // `jobs` đổi tham chiếu mỗi lần reload dữ liệu chung → đồng bộ lại danh sách job đi phụ.
   useEffect(() => {
@@ -58,9 +68,17 @@ export default function AssignedTab({ active }: AssignedTabProps) {
       if (!alive) return;
       setLoading(true);
       try {
-        const data = await fetchMyAssignedJobs(getSupabase());
+        const supabase = getSupabase();
+        const [data, resp] = await Promise.all([
+          fetchMyAssignedJobs(supabase),
+          fetchMyAssignmentResponses(supabase).catch((e) => {
+            console.error(`[CrewSync] Không tải được phản hồi phân công: ${errorMessage(e)}`);
+            return [] as AssignmentResponse[];
+          }),
+        ]);
         if (!alive) return;
         setRows(data);
+        setResponses(resp);
         setError(null);
       } catch (e) {
         if (alive) setError(errorMessage(e));
@@ -75,34 +93,107 @@ export default function AssignedTab({ active }: AssignedTabProps) {
 
   const today = todayVN();
 
+  const viewRows = useMemo(() => {
+    const byAssignment = new Map<string, AssignmentResponse>();
+    const byJob = new Map<string, AssignmentResponse>();
+    for (const r of responses) {
+      byAssignment.set(r.assignment_id, r);
+      if (!byJob.has(r.job_id)) byJob.set(r.job_id, r);
+    }
+    return rows
+      .map((row) => {
+        const response =
+          (row.assignmentId ? byAssignment.get(row.assignmentId) : undefined) ?? byJob.get(row.jobId) ?? null;
+        return {
+          row,
+          response,
+          assignmentId: row.assignmentId ?? response?.assignment_id ?? null,
+        };
+      })
+      .filter((item) => item.response?.hidden_by_crew !== true);
+  }, [rows, responses]);
+
   const stats = useMemo(() => {
     let total = 0;
     let paid = 0;
     let upcoming = 0;
-    for (const r of rows) {
-      if (isCancelledStatus(r.jobStatus)) continue;
-      total += r.totalWage;
-      if (r.paymentStatus === "Đã trả") paid += r.totalWage;
-      if (jobEndDate({ job_date: r.jobDate ?? "", end_date: r.endDate }) >= today) upcoming += 1;
+    for (const { row } of viewRows) {
+      if (isCancelledStatus(row.jobStatus)) continue;
+      total += row.totalWage;
+      if (row.paymentStatus === "Đã trả") paid += row.totalWage;
+      if (jobEndDate({ job_date: row.jobDate ?? "", end_date: row.endDate }) >= today) upcoming += 1;
     }
     return { total, paid, unpaid: total - paid, upcoming };
-  }, [rows, today]);
+  }, [viewRows, today]);
 
   const sorted = useMemo(() => {
     const upcomingFirst = (r: AssignedJob) => {
       const end = jobEndDate({ job_date: r.jobDate ?? "", end_date: r.endDate });
       return end >= today;
     };
-    return [...rows].sort((a, b) => {
-      const ua = upcomingFirst(a);
-      const ub = upcomingFirst(b);
-      const da = a.jobDate ?? "";
-      const db = b.jobDate ?? "";
+    return [...viewRows].sort((a, b) => {
+      const ua = upcomingFirst(a.row);
+      const ub = upcomingFirst(b.row);
+      const da = a.row.jobDate ?? "";
+      const db = b.row.jobDate ?? "";
       if (ua !== ub) return ua ? -1 : 1;
-      if (da === db) return a.title.localeCompare(b.title);
+      if (da === db) return a.row.title.localeCompare(b.row.title);
       return ua ? da.localeCompare(db) : db.localeCompare(da);
     });
-  }, [rows, today]);
+  }, [viewRows, today]);
+
+  const upsertResponse = (next: AssignmentResponse) => {
+    setResponses((prev) => [...prev.filter((r) => r.assignment_id !== next.assignment_id), next]);
+  };
+
+  const handleRespond = async (row: AssignedJob, assignmentId: string | null, status: "accepted" | "declined", reason?: string) => {
+    if (busyKey) return;
+    if (!assignmentId) {
+      toast("Không xác định được phân công của bạn. Hãy bấm “Làm mới”.", "err");
+      return;
+    }
+    setBusyKey(row.key);
+    try {
+      const result = await respondToAssignment(assignmentId, status, reason ?? null);
+      upsertResponse(result);
+      setDecliningKey(null);
+      setDeclineReason("");
+      toast(
+        status === "accepted"
+          ? "Đã gửi xác nhận nhận job cho chủ job."
+          : "Đã gửi phản hồi từ chối cho chủ job.",
+        "ok"
+      );
+    } catch (e) {
+      toast(`Không gửi được phản hồi: ${errorMessage(e)}`, "err");
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleHide = async (row: AssignedJob, assignmentId: string | null) => {
+    if (busyKey) return;
+    if (!assignmentId) {
+      toast("Không xác định được phân công của bạn. Hãy bấm “Làm mới”.", "err");
+      return;
+    }
+    setBusyKey(row.key);
+    try {
+      await hideAssignmentFromCrew(assignmentId);
+      upsertResponse({
+        assignment_id: assignmentId,
+        job_id: row.jobId,
+        response_status: "declined",
+        decline_reason: null,
+        hidden_by_crew: true,
+      });
+      toast("Đã xóa khỏi danh sách của bạn. Chủ job vẫn giữ lịch sử.", "ok");
+    } catch (e) {
+      toast(`Không xóa được: ${errorMessage(e)}`, "err");
+    } finally {
+      setBusyKey(null);
+    }
+  };
 
   return (
     <div className="space-y-4">
@@ -128,11 +219,11 @@ export default function AssignedTab({ active }: AssignedTabProps) {
         <Briefcase size={17} className="mt-0.5 shrink-0 text-sky-600" />
         <p>
           Chỉ hiển thị việc của bạn: lịch, địa chỉ, vai trò và tiền công. <strong>Giá trị hợp đồng với khách được ẩn</strong> để đảm bảo riêng
-          tư cho chủ job.
+          tư cho chủ job. Bấm <strong>Đồng ý nhận</strong> hoặc <strong>Từ chối</strong> để báo lại cho chủ job.
         </p>
       </div>
 
-      {rows.length > 0 ? (
+      {viewRows.length > 0 ? (
         <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
           <div className="rounded-2xl bg-white p-3.5 shadow-sm ring-1 ring-stone-200 sm:p-4">
             <p className="text-xs font-semibold text-stone-500">Job sắp tới / đang làm</p>
@@ -167,11 +258,11 @@ export default function AssignedTab({ active }: AssignedTabProps) {
         </div>
       ) : null}
 
-      {loading && rows.length === 0 ? (
+      {loading && viewRows.length === 0 ? (
         <div className="flex items-center justify-center gap-2 rounded-3xl border border-dashed border-stone-300 bg-white/70 px-6 py-12 text-sm font-medium text-stone-500">
           <Spinner size={18} /> Đang tải lịch đi phụ…
         </div>
-      ) : rows.length === 0 ? (
+      ) : viewRows.length === 0 ? (
         error ? null : (
           <EmptyState
             icon={Briefcase}
@@ -186,12 +277,15 @@ export default function AssignedTab({ active }: AssignedTabProps) {
         )
       ) : (
         <div className="space-y-3">
-          {sorted.map((row) => {
+          {sorted.map(({ row, response, assignmentId }) => {
             const maps = buildMapsUrl(row.location, row.mapsUrl);
             const end = jobEndDate({ job_date: row.jobDate ?? "", end_date: row.endDate });
             const ongoing = Boolean(row.jobDate) && (row.jobDate as string) <= today && end >= today;
             const cancelled = isCancelledStatus(row.jobStatus);
             const paid = row.paymentStatus === "Đã trả";
+            const status: AssignmentResponseStatus = response?.response_status ?? "pending";
+            const busy = busyKey === row.key;
+            const declining = decliningKey === row.key;
             return (
               <article
                 key={row.key}
@@ -208,6 +302,7 @@ export default function AssignedTab({ active }: AssignedTabProps) {
                         <h3 className="text-base font-bold leading-snug text-stone-900 sm:text-lg">{row.title}</h3>
                         {row.jobStatus ? <JobStatusBadge status={row.jobStatus} /> : null}
                         {ongoing ? <Badge tone="orange">Hôm nay</Badge> : null}
+                        <ResponseBadge status={status} />
                       </div>
                       <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-stone-600">
                         <span className="inline-flex items-center gap-1.5">
@@ -273,6 +368,98 @@ export default function AssignedTab({ active }: AssignedTabProps) {
                         ) : null}
                       </p>
                     </div>
+                  </div>
+
+                  {/* Phản hồi của AE */}
+                  <div className="mt-3 rounded-2xl bg-stone-50 px-3 py-3 ring-1 ring-inset ring-stone-100">
+                    {status === "pending" ? (
+                      declining ? (
+                        <div className="space-y-2">
+                          <label
+                            className="block text-xs font-semibold text-stone-600"
+                            htmlFor={`decline-reason-${row.key}`}
+                          >
+                            Lý do từ chối (không bắt buộc)
+                          </label>
+                          <input
+                            id={`decline-reason-${row.key}`}
+                            className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 placeholder:text-stone-400 shadow-sm outline-none transition focus:border-orange-500 focus:ring-[3px] focus:ring-orange-500/15"
+                            placeholder="VD: Bận lịch trùng giờ, đang ở xa…"
+                            maxLength={300}
+                            value={declineReason}
+                            onChange={(e) => setDeclineReason(e.target.value)}
+                            disabled={busy}
+                          />
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              onClick={() => void handleRespond(row, assignmentId, "declined", declineReason)}
+                              disabled={busy}
+                              className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-3 text-sm font-semibold text-white shadow-sm transition hover:bg-rose-700 active:scale-[0.98] disabled:opacity-60"
+                            >
+                              {busy ? <Spinner size={15} /> : <XCircle size={15} />} Xác nhận từ chối
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDecliningKey(null);
+                                setDeclineReason("");
+                              }}
+                              disabled={busy}
+                              className={cn(btnSecondary, "h-10 flex-1")}
+                            >
+                              Hủy
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void handleRespond(row, assignmentId, "accepted")}
+                            disabled={busy}
+                            className="inline-flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 active:scale-[0.98] disabled:opacity-60"
+                          >
+                            {busy ? <Spinner size={16} /> : <ThumbsUp size={16} />} Đồng ý nhận
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDecliningKey(row.key);
+                              setDeclineReason("");
+                            }}
+                            disabled={busy}
+                            className="inline-flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-white px-3 text-sm font-semibold text-rose-700 shadow-sm ring-1 ring-inset ring-rose-200 transition hover:bg-rose-50 active:scale-[0.98] disabled:opacity-60"
+                          >
+                            <ThumbsDown size={16} /> Từ chối
+                          </button>
+                        </div>
+                      )
+                    ) : status === "declined" ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-rose-700">Đã từ chối</p>
+                          {response?.decline_reason ? (
+                            <p className="mt-0.5 break-words text-xs text-stone-600">Lý do: {response.decline_reason}</p>
+                          ) : (
+                            <p className="mt-0.5 text-xs text-stone-500">Chủ job đã nhận được phản hồi của bạn.</p>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void handleHide(row, assignmentId)}
+                          disabled={busy}
+                          title="Xóa khỏi danh sách của bạn (chủ job vẫn giữ lịch sử)"
+                          className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-white px-3 text-sm font-semibold text-stone-700 shadow-sm ring-1 ring-inset ring-stone-300 transition hover:bg-stone-50 active:scale-[0.98] disabled:opacity-60"
+                        >
+                          {busy ? <Spinner size={15} /> : <Trash2 size={15} />} Xóa
+                        </button>
+                      </div>
+                    ) : (
+                      <p className="flex items-center gap-1.5 text-sm font-semibold text-emerald-700">
+                        <CheckCircle2 size={16} /> Đã nhận — chủ job đã nhận được xác nhận của bạn.
+                      </p>
+                    )}
                   </div>
 
                   {row.notes || row.jobNotes ? (

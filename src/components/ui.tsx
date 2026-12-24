@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, type ReactNode } from "react";
-import { CheckCircle2, Clock, Loader2, X, type LucideIcon } from "lucide-react";
+import { CheckCircle2, Clock, Loader2, X, XCircle, type LucideIcon } from "lucide-react";
+import { RESPONSE_LABELS, type AssignmentResponseStatus } from "@/lib/types";
 import { cn, initials, isCancelledStatus, isDoneStatus, normalizeVi } from "@/lib/utils";
 
 export type Tone = "stone" | "orange" | "amber" | "emerald" | "rose" | "sky" | "violet";
@@ -89,6 +90,18 @@ export function PaymentBadge({ status, className }: { status: string | null | un
   return (
     <Badge tone={paid ? "emerald" : "amber"} icon={paid ? CheckCircle2 : Clock} className={className}>
       {paid ? "Đã trả" : "Chưa trả"}
+    </Badge>
+  );
+}
+
+/** Trạng thái phản hồi của AE trên một phân công: Chờ nhận / Đã nhận / Đã từ chối. */
+export function ResponseBadge({ status }: { status: AssignmentResponseStatus | null | undefined }) {
+  const value = status ?? "pending";
+  const tone: Tone = value === "accepted" ? "emerald" : value === "declined" ? "rose" : "amber";
+  const Icon = value === "accepted" ? CheckCircle2 : value === "declined" ? XCircle : Clock;
+  return (
+    <Badge tone={tone} icon={Icon}>
+      {RESPONSE_LABELS[value]}
     </Badge>
   );
 }

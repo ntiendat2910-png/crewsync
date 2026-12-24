@@ -20,7 +20,8 @@ import { checkAvailability, mapAssignmentRow } from "@/lib/db";
 import { notifyGoogleCalendarPush } from "@/lib/googleCalendarClient";
 import { AREA_OPTIONS, areaCodeLabel, normalizeAreaCodeInput, resolveAreaCode } from "@/lib/areaCodes";
 import { getSupabase } from "@/lib/supabase";
-import type { Assignment, JobWithAssignments, PriceItem } from "@/lib/types";
+import { JOB_PAYMENT_LABELS, JOB_PAYMENT_ORDER } from "@/lib/types";
+import type { Assignment, JobPaymentStatus, JobWithAssignments, PriceItem } from "@/lib/types";
 import {
   buildMapsUrl,
   cn,
@@ -61,6 +62,8 @@ interface FormState {
   total_price: string;
   deposit: string;
   other_expenses: string;
+  commission_amount: string;
+  payment_status: JobPaymentStatus;
   status: string;
   notes: string;
 }
@@ -176,6 +179,8 @@ export default function EditJobModal({ job = null, initialDate, onClose, onSaved
         total_price: String(job.total_price ?? 0),
         deposit: String(job.deposit ?? 0),
         other_expenses: String(job.other_expenses ?? 0),
+        commission_amount: String(job.commission_amount ?? 0),
+        payment_status: job.payment_status ?? "unpaid",
         status: job.status ?? "",
         notes: job.notes ?? "",
       };
@@ -192,6 +197,8 @@ export default function EditJobModal({ job = null, initialDate, onClose, onSaved
       total_price: "",
       deposit: "",
       other_expenses: "0",
+      commission_amount: "0",
+      payment_status: "unpaid",
       status: "",
       notes: "",
     };
@@ -242,7 +249,7 @@ export default function EditJobModal({ job = null, initialDate, onClose, onSaved
     return Array.from(set);
   }, [prices, crew]);
 
-  const setField = (field: keyof FormState, value: string) => {
+  const setField = (field: Exclude<keyof FormState, "payment_status">, value: string) => {
     if (field === "location") {
       const derived = resolveAreaCode(value);
       const shouldAuto = !form.area_code.trim() || form.area_code === autoAreaRef.current;
@@ -263,6 +270,10 @@ export default function EditJobModal({ job = null, initialDate, onClose, onSaved
 
   const updateRow = (key: string, patch: Partial<DraftRow>) => {
     setRows((prev) => prev.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+  };
+
+  const setPaymentStatus = (value: JobPaymentStatus) => {
+    setForm((prev) => ({ ...prev, payment_status: value }));
   };
 
   const checkRow = async (rowKey: string, emailRaw: string, jobDate: string, endDate: string) => {
@@ -449,6 +460,8 @@ export default function EditJobModal({ job = null, initialDate, onClose, onSaved
         deposit: Math.max(0, parseMoney(form.deposit)),
         // Job THỎA THUẬN luôn giữ chi phí khác = 0, không tự áp định mức gói.
         other_expenses: selectedIsPackage ? Math.max(0, parseMoney(form.other_expenses)) : 0,
+        commission_amount: Math.max(0, parseMoney(form.commission_amount)),
+        payment_status: form.payment_status,
         status: form.status.trim() || null,
         notes: form.notes.trim() || null,
       };
@@ -546,6 +559,12 @@ export default function EditJobModal({ job = null, initialDate, onClose, onSaved
   const previewLink = buildMapsUrl(form.location, form.maps_url);
   const totalWageDraft = rows.reduce((sum, r) => sum + rowWage(r), 0);
   const receivableDraft = Math.max(parseMoney(form.total_price) - parseMoney(form.deposit), 0);
+  const otherDraft = isNegotiatedPackage(form.package_code) ? 0 : Math.max(0, parseMoney(form.other_expenses));
+  const netReceivedDraft =
+    Math.max(0, parseMoney(form.total_price)) -
+    Math.max(0, parseMoney(form.commission_amount)) -
+    totalWageDraft -
+    otherDraft;
 
   return (
     <Modal
@@ -816,11 +835,69 @@ export default function EditJobModal({ job = null, initialDate, onClose, onSaved
               onChange={(v) => setField("other_expenses", v)}
             />
           </div>
+          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <MoneyField
+              id="ej-commission"
+              label="Hoa hồng / chiết khấu"
+              value={form.commission_amount}
+              onChange={(v) => setField("commission_amount", v)}
+            />
+            <div>
+              <span className={labelCls}>Trạng thái thanh toán của khách</span>
+              <div className="inline-flex w-full rounded-xl bg-stone-200/70 p-0.5">
+                {JOB_PAYMENT_ORDER.map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setPaymentStatus(st)}
+                    className={cn(
+                      "h-10 flex-1 rounded-[10px] px-2 text-xs font-semibold transition sm:text-sm",
+                      form.payment_status === st
+                        ? st === "paid"
+                          ? "bg-emerald-600 text-white shadow-sm"
+                          : st === "deposited"
+                            ? "bg-amber-500 text-white shadow-sm"
+                            : "bg-white text-stone-800 shadow-sm"
+                        : "text-stone-500 hover:text-stone-800"
+                    )}
+                  >
+                    {JOB_PAYMENT_LABELS[st]}
+                  </button>
+                ))}
+              </div>
+              <p className="mt-1 text-[11px] leading-snug text-stone-500">
+                Đổi nhanh trạng thái này cũng được hỗ trợ ngay trên thẻ job ở mục “Job của tôi”.
+              </p>
+            </div>
+          </div>
           <p className="mt-2.5 text-xs leading-relaxed text-stone-500">
             Còn thu từ khách:{" "}
             <span className="font-bold tabular-nums text-stone-800">{formatMoney(receivableDraft)}</span> · Tổng công AE:{" "}
             <span className="font-bold tabular-nums text-orange-700">{formatMoney(totalWageDraft)}</span>
           </p>
+          <div
+            className={cn(
+              "mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2 ring-1 ring-inset",
+              netReceivedDraft < 0 ? "bg-rose-50 ring-rose-200" : "bg-emerald-50 ring-emerald-200"
+            )}
+          >
+            <div className="min-w-0">
+              <p className={cn("text-xs font-bold", netReceivedDraft < 0 ? "text-rose-700" : "text-emerald-800")}>
+                Thực nhận (chỉ bạn thấy)
+              </p>
+              <p className="text-[11px] leading-snug text-stone-500">
+                Giá trị job − Hoa hồng − Tổng công AE − Chi phí khác
+              </p>
+            </div>
+            <span
+              className={cn(
+                "shrink-0 text-base font-extrabold tabular-nums",
+                netReceivedDraft < 0 ? "text-rose-700" : "text-emerald-700"
+              )}
+            >
+              {formatMoney(netReceivedDraft)}
+            </span>
+          </div>
         </Section>
 
         <Section title={`Nhân sự AE (${rows.length})`} icon={Users}>

@@ -161,6 +161,13 @@ export function mapsEmbedUrl(location: string): string {
   return `https://www.google.com/maps?q=${encodeURIComponent(location)}&output=embed`;
 }
 
+/** Thực nhận của chủ job = Giá trị job − Hoa hồng − Tổng tiền công AE − Chi phí khác. */
+export function jobNetReceived(job: JobWithAssignments, commissionOverride?: number): number {
+  const wage = job.assignments.reduce((sum, a) => sum + (Number(a.total_wage) || 0), 0);
+  const commission = commissionOverride ?? (Number(job.commission_amount) || 0);
+  return (Number(job.total_price) || 0) - commission - wage - (Number(job.other_expenses) || 0);
+}
+
 /** Clean schedule text for sharing with the crew — deliberately contains no prices or wages. */
 export function buildCleanScheduleText(job: JobWithAssignments, crew: CrewMember[] = []): string {
   const lines: string[] = [];

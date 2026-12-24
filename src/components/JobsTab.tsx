@@ -32,11 +32,12 @@ import JobEmailApproval, { type JobEmailTarget } from "./JobEmailApproval";
 import GoogleCalendarModal from "./GoogleCalendarModal";
 import QuickGmailModal from "./QuickGmailModal";
 import SeedCard from "./SeedCard";
-import { Avatar, Badge, btnPrimary, btnSecondary, btnSoft, EmptyState, JobStatusBadge, Spinner } from "./ui";
-import { fetchMyAssignedJobs, updateAssignmentPayment } from "@/lib/db";
+import { Avatar, Badge, btnPrimary, btnSecondary, btnSoft, EmptyState, JobStatusBadge, ResponseBadge, Spinner } from "./ui";
+import { fetchMyAssignedJobs, updateAssignmentPayment, updateJobCommission, updateJobPaymentStatus } from "@/lib/db";
 import { notifyGoogleCalendarPush } from "@/lib/googleCalendarClient";
 import { getSupabase } from "@/lib/supabase";
-import type { AssignedJob, Assignment, CrewMember, JobWithAssignments } from "@/lib/types";
+import { JOB_PAYMENT_LABELS, JOB_PAYMENT_ORDER } from "@/lib/types";
+import type { AssignedJob, Assignment, CrewMember, JobPaymentStatus, JobWithAssignments } from "@/lib/types";
 import {
   buildCleanScheduleText,
   buildMapsUrl,
@@ -48,6 +49,7 @@ import {
   isCancelledStatus,
   isNegotiatedPackage,
   jobEndDate,
+  jobNetReceived,
   parseTimeStart,
   todayVN,
 } from "@/lib/utils";
@@ -76,7 +78,10 @@ function OwnerJobCard({
   onTogglePayment,
   onApproveEmail,
   onQuickGmail,
+  onCycleJobPayment,
+  onSaveCommission,
   payingId,
+  jobBusy,
   toast,
 }: {
   job: JobWithAssignments;
@@ -87,16 +92,29 @@ function OwnerJobCard({
   onTogglePayment: (assignmentId: string, current: string) => void;
   onApproveEmail: (job: JobWithAssignments, assignment: Assignment) => void;
   onQuickGmail: (job: JobWithAssignments, assignment: Assignment) => void;
+  onCycleJobPayment: (job: JobWithAssignments, next: JobPaymentStatus) => void;
+  onSaveCommission: (job: JobWithAssignments, amount: number) => void;
   payingId: string | null;
+  jobBusy: boolean;
   toast: (message: string, tone?: "ok" | "err") => void;
 }) {
   const [copied, setCopied] = useState(false);
+  const [commissionDraft, setCommissionDraft] = useState(String(job.commission_amount ?? 0));
   const maps = buildMapsUrl(job.location, job.maps_url);
   const endDate = jobEndDate(job);
   const ongoing = job.job_date <= today && endDate >= today;
   const past = endDate < today;
   const totalWage = job.assignments.reduce((sum, a) => sum + a.total_wage, 0);
   const receivable = Math.max(job.total_price - job.deposit, 0);
+  const commissionValue = Math.max(0, Math.round(Number(commissionDraft.replace(/[^\d.-]/g, "")) || 0));
+  const netReceived = jobNetReceived(job, commissionValue);
+  const jobPayment: JobPaymentStatus = job.payment_status ?? "unpaid";
+  const nextJobPayment = JOB_PAYMENT_ORDER[(JOB_PAYMENT_ORDER.indexOf(jobPayment) + 1) % JOB_PAYMENT_ORDER.length];
+
+  const commitCommission = () => {
+    if (commissionValue === Math.round(job.commission_amount ?? 0)) return;
+    onSaveCommission(job, commissionValue);
+  };
 
   const handleCopy = async () => {
     const ok = await copyToClipboard(buildCleanScheduleText(job, crew));
@@ -114,6 +132,13 @@ function OwnerJobCard({
     { label: "Còn thu", value: receivable },
     { label: "Chi phí khác", value: job.other_expenses },
   ];
+
+  const paymentCls =
+    jobPayment === "paid"
+      ? "bg-emerald-50 text-emerald-700 ring-emerald-200 hover:bg-emerald-100"
+      : jobPayment === "deposited"
+        ? "bg-sky-50 text-sky-700 ring-sky-200 hover:bg-sky-100"
+        : "bg-amber-50 text-amber-800 ring-amber-200 hover:bg-amber-100";
 
   return (
     <article className={cn("overflow-hidden rounded-3xl bg-white shadow-sm ring-1 transition", ongoing ? "ring-2 ring-orange-400" : "ring-stone-200", past ? "opacity-90" : "")}>
@@ -180,6 +205,59 @@ function OwnerJobCard({
           ))}
         </div>
 
+        <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
+          <div className="rounded-xl bg-stone-50 px-3 py-2 ring-1 ring-inset ring-stone-100">
+            <label className="block text-[11px] font-medium text-stone-500" htmlFor={`commission-${job.id}`}>
+              Hoa hồng
+            </label>
+            <div className="relative mt-1">
+              <input
+                id={`commission-${job.id}`}
+                type="number"
+                min={0}
+                step={1000}
+                inputMode="numeric"
+                disabled={jobBusy}
+                className="w-full rounded-lg border border-stone-300 bg-white px-2 py-1 pr-6 text-sm font-bold tabular-nums text-stone-900 outline-none transition focus:border-orange-500 focus:ring-[3px] focus:ring-orange-500/15 disabled:bg-stone-100"
+                value={commissionDraft}
+                onChange={(e) => setCommissionDraft(e.target.value)}
+                onBlur={commitCommission}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") e.currentTarget.blur();
+                }}
+              />
+              <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-xs font-semibold text-stone-400">
+                đ
+              </span>
+            </div>
+          </div>
+
+          <div className="rounded-xl bg-emerald-50/70 px-3 py-2 ring-1 ring-inset ring-emerald-200">
+            <p className="text-[11px] font-medium text-stone-500">Thực nhận</p>
+            <p className={cn("text-sm font-extrabold tabular-nums", netReceived < 0 ? "text-rose-600" : "text-emerald-800")}>
+              {formatMoney(netReceived)}
+            </p>
+            <p className="text-[10px] leading-snug text-stone-500">Giá trị − hoa hồng − công AE − chi phí khác</p>
+          </div>
+
+          <div className="flex flex-col justify-between gap-1 rounded-xl bg-stone-50 px-3 py-2 ring-1 ring-inset ring-stone-100">
+            <p className="text-[11px] font-medium text-stone-500">Thanh toán của khách</p>
+            <button
+              type="button"
+              onClick={() => onCycleJobPayment(job, nextJobPayment)}
+              disabled={jobBusy}
+              title="Bấm để đổi nhanh: Chưa trả tiền → Đã cọc → Đã trả đủ"
+              className={cn(
+                "inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-bold ring-1 ring-inset transition active:scale-[0.98] disabled:opacity-60",
+                paymentCls
+              )}
+            >
+              {jobBusy ? <Spinner size={13} /> : <Wallet size={14} />}
+              {JOB_PAYMENT_LABELS[jobPayment]}
+            </button>
+          </div>
+        </div>
+
         <div className="mt-3 rounded-2xl bg-stone-50/80 p-3 ring-1 ring-inset ring-stone-100">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-stone-500">
@@ -202,8 +280,16 @@ function OwnerJobCard({
                   <li key={a.id} className="flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-xl bg-white px-2.5 py-2 ring-1 ring-stone-100">
                     <Avatar name={a.worker_name ?? a.worker_email} size="sm" />
                     <div className="min-w-0 flex-1 basis-32">
-                      <p className="truncate text-sm font-semibold text-stone-900">{a.worker_name || a.worker_email || "AE"}</p>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <p className="truncate text-sm font-semibold text-stone-900">{a.worker_name || a.worker_email || "AE"}</p>
+                        <ResponseBadge status={a.response_status} />
+                      </div>
                       <p className="truncate text-xs text-stone-500">{meta || "—"}</p>
+                      {a.response_status === "declined" && a.decline_reason ? (
+                        <p className="mt-0.5 break-words text-xs font-medium text-rose-700">
+                          Lý do từ chối: {a.decline_reason}
+                        </p>
+                      ) : null}
                       <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                         {a.worker_email ? (
                           <>
@@ -259,7 +345,7 @@ function OwnerJobCard({
                       )}
                     >
                       {busy ? <Spinner size={13} /> : paid ? <CheckCircle2 size={14} /> : <Clock size={14} />}
-                      {paid ? "Đã trả" : "Chưa trả"}
+                      {paid ? "Đã trả công" : "Chưa trả công"}
                     </button>
                   </li>
                 );
@@ -327,6 +413,7 @@ export default function JobsTab({ onEditJob, toast }: JobsTabProps) {
   const [filter, setFilter] = useState<Filter>("upcoming");
   const [monthFilter, setMonthFilter] = useState<string>("all");
   const [payingId, setPayingId] = useState<string | null>(null);
+  const [jobBusy, setJobBusy] = useState<string | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [createFor, setCreateFor] = useState<{ date: string } | null>(null);
   const [includeAssigned, setIncludeAssigned] = useState(true);
@@ -369,6 +456,7 @@ export default function JobsTab({ onEditJob, toast }: JobsTabProps) {
     let revenue = 0;
     let crewCost = 0;
     let other = 0;
+    let commission = 0;
     let unpaid = 0;
     let active = 0;
     for (const j of jobs) {
@@ -376,12 +464,13 @@ export default function JobsTab({ onEditJob, toast }: JobsTabProps) {
       active += 1;
       revenue += j.total_price;
       other += j.other_expenses;
+      commission += j.commission_amount ?? 0;
       for (const a of j.assignments) {
         crewCost += a.total_wage;
         if (a.payment_status !== "Đã trả") unpaid += a.total_wage;
       }
     }
-    return { revenue, crewCost, other, unpaid, active, net: revenue - crewCost - other };
+    return { revenue, crewCost, other, commission, unpaid, active, net: revenue - commission - crewCost - other };
   }, [jobs]);
 
   const monthOptions = useMemo(() => {
@@ -434,6 +523,34 @@ export default function JobsTab({ onEditJob, toast }: JobsTabProps) {
     }
   };
 
+  const handleCycleJobPayment = async (job: JobWithAssignments, next: JobPaymentStatus) => {
+    if (jobBusy) return;
+    setJobBusy(job.id);
+    try {
+      await updateJobPaymentStatus(getSupabase(), job.id, job.owner_id, next);
+      await reload();
+      toast(`Thanh toán job: ${JOB_PAYMENT_LABELS[next]}.`, "ok");
+    } catch (e) {
+      toast(`Không cập nhật được trạng thái thanh toán: ${errorMessage(e)}`, "err");
+    } finally {
+      setJobBusy(null);
+    }
+  };
+
+  const handleSaveCommission = async (job: JobWithAssignments, amount: number) => {
+    if (jobBusy) return;
+    setJobBusy(job.id);
+    try {
+      await updateJobCommission(getSupabase(), job.id, job.owner_id, amount);
+      await reload();
+      toast(`Đã lưu hoa hồng: ${formatMoney(amount)}.`, "ok");
+    } catch (e) {
+      toast(`Không lưu được hoa hồng: ${errorMessage(e)}`, "err");
+    } finally {
+      setJobBusy(null);
+    }
+  };
+
   const kpis = [
     {
       label: "Tổng Doanh Thu",
@@ -461,7 +578,7 @@ export default function JobsTab({ onEditJob, toast }: JobsTabProps) {
       value: summary.net,
       icon: Wallet,
       iconCls: "bg-emerald-50 text-emerald-700 ring-emerald-200",
-      sub: "Doanh thu − công AE − chi phí",
+      sub: "Doanh thu − hoa hồng − công AE − chi phí",
     },
   ];
 
@@ -687,7 +804,10 @@ export default function JobsTab({ onEditJob, toast }: JobsTabProps) {
                   onTogglePayment={handleTogglePayment}
                   onApproveEmail={(j, a) => setEmailTargets([{ job: j, assignment: a }])}
                   onQuickGmail={(j, a) => setQuickGmail({ job: j, assignment: a })}
+                  onCycleJobPayment={(j, next) => void handleCycleJobPayment(j, next)}
+                  onSaveCommission={(j, amount) => void handleSaveCommission(j, amount)}
                   payingId={payingId}
+                  jobBusy={jobBusy === job.id}
                   toast={toast}
                 />
               ))}

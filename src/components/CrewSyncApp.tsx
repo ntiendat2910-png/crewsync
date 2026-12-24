@@ -21,6 +21,7 @@ import CrewModal from "./CrewModal";
 import EditJobModal from "./EditJobModal";
 import JobDeleteDialog from "./JobDeleteDialog";
 import JobsTab from "./JobsTab";
+import NotificationBell from "./NotificationBell";
 import ReconcileTab, { type ReconcileTarget } from "./ReconcileTab";
 import SearchBar from "./SearchBar";
 import { Spinner } from "./ui";
@@ -57,7 +58,7 @@ function Splash() {
 }
 
 function AppShell({ session }: { session: Session }) {
-  const { profile, userEmail, jobs, reload } = useCrewData();
+  const { profile, userEmail, userId, jobs, reload } = useCrewData();
   const [tab, setTab] = useState<TabKey>("ai");
 
   const [toastState, setToastState] = useState<{ id: number; message: string; tone: ToastTone } | null>(null);
@@ -177,6 +178,8 @@ function AppShell({ session }: { session: Session }) {
               <SearchBar onOpenJob={handleOpenJob} onReconcile={handleReconcile} onEditCrew={handleEditCrew} />
             </div>
 
+            <NotificationBell userId={userId} onOpenJob={handleOpenJob} />
+
             <button
               type="button"
               onClick={handleLogout}
@@ -236,7 +239,7 @@ function AppShell({ session }: { session: Session }) {
               tab === "assigned" ? "block" : "hidden"
             )}
           >
-            <AssignedTab active={tab === "assigned"} />
+            <AssignedTab active={tab === "assigned"} toast={toast} />
           </div>
 
           <div
