@@ -1,3 +1,6 @@
+export type ScheduleVisibility = "contacts_only" | "everyone" | "private";
+export type AvailabilityAccessStatus = "allowed" | "unlinked" | "private" | "contacts_only";
+
 export interface Profile {
   id: string;
   email: string | null;
@@ -5,6 +8,11 @@ export interface Profile {
   phone: string | null;
   phone_normalized: string | null;
   main_role: string | null;
+  working_area: string | null;
+  bank_name: string | null;
+  bank_account_number: string | null;
+  bank_account_name: string | null;
+  schedule_visibility: ScheduleVisibility;
 }
 
 export interface CrewMember {
@@ -166,4 +174,6 @@ export interface AvailabilityResult {
   isBusy: boolean;
   targetDate: string;
   busySlots: string[];
+  canView: boolean;
+  accessStatus: AvailabilityAccessStatus;
 }

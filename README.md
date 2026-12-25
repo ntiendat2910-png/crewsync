@@ -59,6 +59,8 @@ Chạy migration `supabase/migrations/20261225_phone_roles_google_sheets.sql` tr
 
 Hồ sơ tài khoản và danh bạ AE có thể dùng số điện thoại đầu `0` hoặc `+84`. Email trong danh bạ AE là tùy chọn; số điện thoại là bắt buộc khi thêm AE hoặc xếp lịch.
 
+Chạy migration `supabase/migrations/20261228_account_phone_uniqueness_schedule_privacy.sql` để bật ràng buộc SĐT tài khoản duy nhất, các trường hồ sơ/khu vực/thông tin nhận tiền công và quyền chia sẻ lịch. Trong **Cài đặt tài khoản**, chủ tài khoản có thể chọn chia sẻ lịch với AE hai chiều trong danh bạ, mọi tài khoản CrewSync khớp SĐT, hoặc tắt chia sẻ. Nếu migration báo SĐT trùng, cần xử lý các hồ sơ trùng trước khi tạo unique index.
+
 Gia hạn webhook tự động: `vercel.json` cấu hình Cron gọi `/api/google-calendar/renew-watch` mỗi ngày lúc 03:00 UTC. Trên môi trường tự host, gọi endpoint này định kỳ bằng header `Authorization: Bearer <CRON_SECRET>`.
 
 Các API route (đều xác thực Supabase `Authorization: Bearer <access_token>`, trừ `/callback` và `/webhook`):

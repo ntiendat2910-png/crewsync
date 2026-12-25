@@ -16,8 +16,15 @@ import {
   Wallet,
 } from "lucide-react";
 import { getSupabase, isSupabaseConfigured } from "@/lib/supabase";
+import { isProfilePhoneAvailable } from "@/lib/db";
 import { btnPrimary, inputCls, labelCls, Spinner } from "./ui";
-import { cn, normalizePhone, translateAuthError } from "@/lib/utils";
+import {
+  cn,
+  isProfilePhoneUniqueViolation,
+  normalizePhone,
+  PROFILE_PHONE_CONFLICT_MESSAGE,
+  translateAuthError,
+} from "@/lib/utils";
 
 const ROLE_SUGGESTIONS = ["Chủ job / Studio", "Thợ chính", "Thợ phụ", "Makeup", "Trợ lý", "Quay phim"];
 
@@ -65,6 +72,10 @@ export default function AuthScreen() {
       setError("Vui lòng nhập họ tên của bạn.");
       return;
     }
+    if (mode === "register" && phone.trim() && !normalizePhone(phone)) {
+      setError("Số điện thoại không hợp lệ. Hãy nhập số điện thoại gồm chữ số.");
+      return;
+    }
 
     setBusy(true);
     try {
@@ -73,6 +84,9 @@ export default function AuthScreen() {
         const { error: signInError } = await supabase.auth.signInWithPassword({ email: cleanEmail, password });
         if (signInError) throw new Error(translateAuthError(signInError.message));
       } else {
+        if (normalizePhone(phone) && !(await isProfilePhoneAvailable(supabase, phone))) {
+          throw new Error(PROFILE_PHONE_CONFLICT_MESSAGE);
+        }
         const name = fullName.trim();
         const { data, error: signUpError } = await supabase.auth.signUp({
           email: cleanEmail,
@@ -86,24 +100,40 @@ export default function AuthScreen() {
             },
           },
         });
-        if (signUpError) throw new Error(translateAuthError(signUpError.message));
+        if (signUpError) {
+          if (isProfilePhoneUniqueViolation(signUpError)) throw new Error(PROFILE_PHONE_CONFLICT_MESSAGE);
+          if (normalizePhone(phone) && !(await isProfilePhoneAvailable(supabase, phone))) {
+            throw new Error(PROFILE_PHONE_CONFLICT_MESSAGE);
+          }
+          throw new Error(translateAuthError(signUpError.message));
+        }
 
-        if (data.user) {
-          try {
-            // The DB trigger normally creates the profile row; this fills in the details the user typed.
-            await supabase.from("profiles").upsert(
-              {
-                id: data.user.id,
-                email: cleanEmail,
-                full_name: name,
-                phone: phone.trim() || null,
-                phone_normalized: normalizePhone(phone),
-                main_role: mainRole.trim() || "Chủ job",
-              },
-              { onConflict: "id" }
-            );
-          } catch {
-            // Non-fatal: profile can be filled in later.
+        if (data.user && data.session) {
+          const profileFields = {
+            full_name: name,
+            phone: phone.trim() || null,
+            phone_normalized: normalizePhone(phone),
+            main_role: mainRole.trim() || "Chủ job",
+          };
+          const { data: existingProfile, error: updateProfileError } = await supabase
+            .from("profiles")
+            .update(profileFields)
+            .eq("id", data.user.id)
+            .select("id")
+            .maybeSingle();
+          if (updateProfileError) {
+            if (isProfilePhoneUniqueViolation(updateProfileError)) throw new Error(PROFILE_PHONE_CONFLICT_MESSAGE);
+            throw new Error(`Đã tạo tài khoản nhưng chưa lưu được hồ sơ: ${updateProfileError.message}`);
+          }
+          if (!existingProfile) {
+            const { error: insertProfileError } = await supabase.from("profiles").insert({
+              id: data.user.id,
+              ...profileFields,
+            });
+            if (insertProfileError) {
+              if (isProfilePhoneUniqueViolation(insertProfileError)) throw new Error(PROFILE_PHONE_CONFLICT_MESSAGE);
+              throw new Error(`Đã tạo tài khoản nhưng chưa lưu được hồ sơ: ${insertProfileError.message}`);
+            }
           }
         }
 
@@ -115,7 +145,11 @@ export default function AuthScreen() {
         // If a session was returned, the auth listener switches to the app automatically.
       }
     } catch (e) {
-      setError(e instanceof Error ? translateAuthError(e.message) : "Có lỗi xảy ra, vui lòng thử lại.");
+      if (isProfilePhoneUniqueViolation(e)) {
+        setError(PROFILE_PHONE_CONFLICT_MESSAGE);
+      } else {
+        setError(e instanceof Error ? translateAuthError(e.message) : "Có lỗi xảy ra, vui lòng thử lại.");
+      }
     } finally {
       setBusy(false);
     }

@@ -120,6 +120,15 @@ function buildAvailabilityReply(result: Record<string, unknown>): string | null 
       ? `${formatDateVN(startDate)} đến ${formatDateVN(endDate)}`
       : formatDateVN(startDate)
     : rawTargetDate || "ngày đã chọn";
+  if (result.can_view === false) {
+    if (result.access_status === "private") {
+      return `Mình chưa thể kiểm tra lịch của ${name} ngày ${targetDate} vì người này đã tắt chia sẻ trạng thái lịch.`;
+    }
+    if (result.access_status === "contacts_only") {
+      return `Chưa thể kiểm tra lịch vì ${name} chỉ cho phép những AE có trong danh bạ của họ xem lịch. Hai bên chưa kết nối hai chiều.`;
+    }
+    return `Mình chưa thể kiểm tra lịch của ${name} ngày ${targetDate} do quyền riêng tư.`;
+  }
   const linked = result.linked === true;
   const isBusy = result.is_busy === true;
   const busySlots = Array.isArray(result.busy_slots)
@@ -269,7 +278,7 @@ QUY TẮC:
 - Đủ thông tin cốt lõi thì làm ngay, không hỏi lại cho có lệ; chỉ hỏi ngắn 1 câu khi thiếu thật sự (không rõ ngày, địa điểm, AE nào, job nào).
 - Tạo job: gọi thẳng create_job đúng 1 lần (tool tự kiểm tra trùng lịch). Nếu chỉ có 1 AE và 1 số tiền ("… 2tr") thì dùng số đó cho cả giá job lẫn công AE. Gói GC thì chỉ truyền mã gói, không bịa giá/định mức — tool tự áp. Có định mức dịch vụ thì tool tự lấy đơn giá theo vai trò.
 - Trùng lịch: nếu tool trả busy_workers, nêu tên AE, ngày, trạng thái liên kết và busy_slots; tuyệt đối không lộ chi tiết job khác. Gợi ý AE đang rảnh kèm vai trò, hỏi người dùng muốn đổi ai hay vẫn giữ. Khi người dùng đồng ý giữ ("oki cho phép tạo lịch đi", "cứ tạo đi", "vẫn giữ bạn đó"…), gọi lại ngay create_job với allow_busy=true và đầy đủ tham số như lần trước. Không tự cho phép trùng lịch khi chưa được đồng ý.
-- Hỏi lịch rảnh/bận: nếu không có ngày cụ thể trong tin nhắn hoặc ngữ cảnh liền trước, hỏi lại ngày cần kiểm tra và KHÔNG tự đoán hôm nay. Khi có ngày, bắt buộc gọi check_worker_availability rồi trả rõ tên AE, ngày kiểm tra, đã khớp tài khoản theo SĐT hay chưa, Rảnh/Bận và busy_slots nếu bận. Chỉ dùng nội dung tool trả về; không nói cụt một chữ và không tiết lộ tên khách, địa chỉ, giá tiền hay Gmail.
+- Hỏi lịch rảnh/bận: nếu không có ngày cụ thể trong tin nhắn hoặc ngữ cảnh liền trước, hỏi lại ngày cần kiểm tra và KHÔNG tự đoán hôm nay. Khi có ngày, bắt buộc gọi check_worker_availability. Nếu can_view=false, không kết luận Rảnh/Bận và giải thích theo access_status (private hoặc contacts_only). Nếu được xem, trả rõ tên AE, ngày kiểm tra, đã khớp tài khoản theo SĐT hay chưa, Rảnh/Bận và busy_slots nếu bận. Chỉ dùng nội dung tool trả về; không nói cụt một chữ và không tiết lộ tên khách, địa chỉ, giá tiền hay Gmail.
 - Sửa job: list_jobs để tìm đúng job (nhiều kết quả khớp thì hỏi chọn), rồi update_job / add_assignment / update_assignment / remove_assignment.
 - Xóa job: khi người dùng nói kiểu "xóa job ngày 26/12", "xóa job chụp tiệc cuối năm"…, dùng list_jobs để tìm đúng job. Nếu không tìm thấy hoặc khớp nhiều job thì hỏi lại (nêu các job khả dĩ kèm ngày giờ), KHÔNG xóa. Nếu xác định được đúng 1 job: lần đầu PHẢI hỏi xác nhận lại, nêu rõ tên job + ngày giờ và hỏi người dùng muốn xóa vĩnh viễn (sẽ gỡ lịch bên tài khoản AE) hay chỉ chuyển sang "Đã hủy" (giữ lịch sử/công nợ) — KHÔNG gọi delete_job ở lượt này. CHỈ khi người dùng xác nhận rõ ràng (vd "xóa đi", "đồng ý xóa", "xóa vĩnh viễn đi") mới gọi delete_job với confirm=true; nếu người dùng chọn hủy kèo thì gọi update_job với status "Đã hủy". Sau khi xóa xong báo ngắn gọn đã xóa job nào (tên + ngày giờ).
 - Tra cứu: lịch sắp tới dùng list_jobs from_date=${opts.today}; doanh thu/công/chi phí/thực nhận dùng get_finance_summary (nêu rõ từng số); công nợ dùng get_mutual_balance (chỉ nói tên AE thì partner_name) và giải thích rõ bạn nợ họ bao nhiêu, họ nợ bạn bao nhiêu, còn lại thế nào.

@@ -40,7 +40,7 @@ export const toolDeclarations: FunctionDeclaration[] = [
   {
     name: "check_worker_availability",
     description:
-      "BẮT BUỘC gọi khi người dùng hỏi lịch rảnh/bận và đã nêu ngày. Dùng SĐT chuẩn hóa trước email dự phòng. Kết quả có tên AE, ngày, trạng thái tài khoản đã liên kết hay chưa, Rảnh/Bận và các khung giờ bận; không trả thông tin chi tiết job.",
+      "BẮT BUỘC gọi khi người dùng hỏi lịch rảnh/bận và đã nêu ngày. Dùng SĐT chuẩn hóa trước email dự phòng. Nếu quyền riêng tư không cho phép thì giải thích lý do và tuyệt đối không kết luận Rảnh/Bận. Nếu được phép, chỉ trả trạng thái và khung giờ, không trả thông tin chi tiết job.",
     parametersJsonSchema: {
       type: "object",
       properties: {
@@ -439,7 +439,7 @@ async function suggestAlternates(
     candidates.map(async (c) => {
       try {
         const av = await checkAvailability(ctx.supabase, c.email, c.phone, startDate, endDate);
-        if (av.isBusy) return null;
+        if (!av.canView || av.isBusy) return null;
         return { name: c.full_name, email: c.email ?? "", main_role: c.main_role, phone: c.phone };
       } catch {
         return null;
@@ -493,6 +493,14 @@ async function hydrateJobs(ctx: ToolContext, jobRows: Record<string, unknown>[])
 const BUSY_GUIDANCE =
   "Chưa thực hiện vì AE bận. Chỉ nêu tên, trạng thái liên kết, ngày và các khung giờ có trong busy_slots; tuyệt đối không suy đoán hoặc tiết lộ tên khách, địa chỉ, giá tiền hay chi tiết job. Gợi ý AE rảnh trong suggestions và hỏi người dùng muốn chọn ai hoặc có muốn giữ AE đang bận không.";
 
+function availabilityAccessWarning(name: string, status: string): string {
+  if (status === "private") return `Không thể kiểm tra lịch của ${name}: người này đã tắt chia sẻ trạng thái lịch.`;
+  if (status === "contacts_only") {
+    return `Không thể kiểm tra lịch của ${name}: người này chỉ cho phép AE có trong danh bạ của họ xem lịch.`;
+  }
+  return `Không thể kiểm tra lịch của ${name} do quyền riêng tư.`;
+}
+
 /* ------------------------------------------------------------------ */
 /* Tool implementations                                                */
 /* ------------------------------------------------------------------ */
@@ -542,6 +550,8 @@ async function toolCheckAvailability(args: Record<string, unknown>, ctx: ToolCon
     is_busy: av.isBusy,
     target_date: av.targetDate,
     busy_slots: av.busySlots,
+    can_view: av.canView,
+    access_status: av.accessStatus,
   };
 }
 
@@ -816,6 +826,9 @@ async function toolCreateJob(args: Record<string, unknown>, ctx: ToolContext) {
       Array.from(unique.values()).map(async (p) => {
         try {
           const av = await checkAvailability(ctx.supabase, p.worker_email, p.worker_phone, rangeStart, rangeEnd);
+          if (!av.canView) {
+            return { busy: null, warn: availabilityAccessWarning(p.worker_name, av.accessStatus) };
+          }
           if (av.isBusy) {
             return {
               busy: {
@@ -1206,7 +1219,9 @@ async function toolAddAssignment(args: Record<string, unknown>, ctx: ToolContext
   if (!allowBusy) {
     try {
       const av = await checkAvailability(ctx.supabase, worker.worker_email, worker.worker_phone, rangeStart, rangeEnd);
-      if (av.isBusy) {
+      if (!av.canView) {
+        warnings.push(availabilityAccessWarning(worker.worker_name, av.accessStatus));
+      } else if (av.isBusy) {
         const suggestions = await suggestAlternates(ctx, [{ email: worker.worker_email, phone: worker.worker_phone }], rangeStart, rangeEnd);
         return {
           ok: false,
@@ -1347,7 +1362,9 @@ async function toolUpdateAssignment(args: Record<string, unknown>, ctx: ToolCont
         const end = jobEndDate(j);
         try {
           const av = await checkAvailability(ctx.supabase, worker.worker_email, worker.worker_phone, start, end);
-          if (av.isBusy) {
+          if (!av.canView) {
+            warnings.push(availabilityAccessWarning(worker.worker_name, av.accessStatus));
+          } else if (av.isBusy) {
             const suggestions = await suggestAlternates(ctx, [{ email: worker.worker_email, phone: worker.worker_phone }], start, end);
             return {
               ok: false,

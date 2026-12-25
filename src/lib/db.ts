@@ -5,6 +5,7 @@ import type {
   Assignment,
   AssignmentResponse,
   AssignmentResponseStatus,
+  AvailabilityAccessStatus,
   AvailabilityResult,
   CrewMember,
   Job,
@@ -46,6 +47,7 @@ function dbError(code: string, scope: string, error: PgErrorLike): DbError {
 /* ------------------------------------------------------------------ */
 
 function mapProfileRow(row: Record<string, unknown>): Profile {
+  const visibility = asText(row.schedule_visibility);
   return {
     id: String(row.id ?? ""),
     email: asText(row.email),
@@ -53,6 +55,12 @@ function mapProfileRow(row: Record<string, unknown>): Profile {
     phone: asText(row.phone),
     phone_normalized: asText(row.phone_normalized) ?? normalizePhone(row.phone),
     main_role: asText(row.main_role),
+    working_area: asText(row.working_area),
+    bank_name: asText(row.bank_name),
+    bank_account_number: asText(row.bank_account_number),
+    bank_account_name: asText(row.bank_account_name),
+    schedule_visibility:
+      visibility === "everyone" || visibility === "private" ? visibility : "contacts_only",
   };
 }
 
@@ -177,7 +185,11 @@ export async function loadSnapshot(
   metaPhone: string
 ): Promise<DataSnapshot> {
   const [profileRes, jobsRes, assignmentsRes, crewRes, pricesRes] = await Promise.all([
-    supabase.from("profiles").select("id,email,full_name,phone,phone_normalized,main_role").eq("id", userId).maybeSingle(),
+    supabase
+      .from("profiles")
+      .select("id,email,full_name,phone,phone_normalized,main_role,working_area,bank_name,bank_account_number,bank_account_name,schedule_visibility")
+      .eq("id", userId)
+      .maybeSingle(),
     supabase.from("jobs").select("*").eq("owner_id", userId).order("job_date", { ascending: false }),
     supabase.from("assignments").select("*").eq("owner_id", userId),
     supabase.from("crew_directory").select("*").eq("owner_id", userId).order("full_name", { ascending: true }),
@@ -203,12 +215,21 @@ export async function loadSnapshot(
       phone: metaPhone || null,
       phone_normalized: normalizePhone(metaPhone),
       main_role: "Chủ job",
+      working_area: null,
+      bank_name: null,
+      bank_account_number: null,
+      bank_account_name: null,
+      schedule_visibility: "contacts_only",
     };
-    try {
-      // Profile row is normally created by a DB trigger; this is a best-effort fallback.
-      await supabase.from("profiles").upsert(profile, { onConflict: "id" });
-    } catch {
-      // ignore — the app still works with the local profile
+    const { error: insertProfileError } = await supabase.from("profiles").insert({
+      id: profile.id,
+      full_name: profile.full_name,
+      phone: profile.phone,
+      phone_normalized: profile.phone_normalized,
+      main_role: profile.main_role,
+    });
+    if (insertProfileError) {
+      throw dbError("DB_PROFILES", "loadSnapshot · insert profile fallback", insertProfileError);
     }
   }
 
@@ -286,11 +307,13 @@ export async function checkAvailability(
     typeof row.is_busy !== "boolean" ||
     typeof row.target_date !== "string" ||
     !Array.isArray(row.busy_slots) ||
-    row.busy_slots.some((slot) => typeof slot !== "string")
+    row.busy_slots.some((slot) => typeof slot !== "string") ||
+    typeof row.can_view !== "boolean" ||
+    !["allowed", "unlinked", "private", "contacts_only"].includes(String(row.access_status))
   ) {
     throw new DbError(
       "RPC_AVAILABILITY_SHAPE",
-      "RPC kiểm tra lịch trả dữ liệu không đúng cấu trúc. Hãy chạy migration phone-first mới trên Supabase."
+      "RPC kiểm tra lịch trả dữ liệu không đúng cấu trúc. Hãy chạy migration quyền riêng tư lịch mới trên Supabase."
     );
   }
   return {
@@ -298,7 +321,21 @@ export async function checkAvailability(
     isBusy: row.is_busy,
     targetDate: row.target_date,
     busySlots: row.busy_slots as string[],
+    canView: row.can_view,
+    accessStatus: row.access_status as AvailabilityAccessStatus,
   };
+}
+
+export async function isProfilePhoneAvailable(supabase: SupabaseClient, phone: string): Promise<boolean> {
+  const { data, error } = await supabase.rpc("is_profile_phone_available", { p_phone: phone });
+  if (error) throw dbError("RPC_PROFILE_PHONE", "rpc is_profile_phone_available", error);
+  if (typeof data !== "boolean") {
+    throw new DbError(
+      "RPC_PROFILE_PHONE_SHAPE",
+      "RPC kiểm tra số điện thoại trả dữ liệu không đúng cấu trúc. Hãy chạy migration bảo mật tài khoản mới trên Supabase."
+    );
+  }
+  return data;
 }
 
 export async function fetchCrewAccountLinks(supabase: SupabaseClient): Promise<Map<string, boolean>> {

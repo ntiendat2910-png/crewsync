@@ -257,6 +257,19 @@ export function errorMessage(err: unknown): string {
   return "Có lỗi không xác định";
 }
 
+export const PROFILE_PHONE_CONFLICT_MESSAGE = "Số điện thoại này đã được đăng ký bởi một tài khoản khác.";
+
+export function isProfilePhoneUniqueViolation(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const value = error as Record<string, unknown>;
+  const code = typeof value.code === "string" ? value.code : "";
+  const details = [value.message, value.details, value.hint, value.constraint]
+    .filter((part): part is string => typeof part === "string")
+    .join(" ")
+    .toLowerCase();
+  return code === "23505" || details.includes("profiles_phone_normalized_uidx");
+}
+
 /** Translate common Supabase auth errors into Vietnamese. */
 export function translateAuthError(message: string): string {
   const m = message.toLowerCase();
