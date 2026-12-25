@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   CalendarDays,
@@ -34,14 +34,18 @@ import QuickGmailModal from "./QuickGmailModal";
 import SeedCard from "./SeedCard";
 import { Avatar, Badge, btnPrimary, btnSecondary, btnSoft, EmptyState, JobStatusBadge, ResponseBadge, Spinner } from "./ui";
 import {
+  deleteDeclinedAssignment,
   fetchMyAssignedJobs,
   fetchMyAssignmentResponses,
+  mapAssignmentRow,
+  replaceDeclinedAssignment,
   updateAssignmentPayment,
   updateJobCommission,
   updateJobPaymentStatus,
 } from "@/lib/db";
 import { notifyGoogleCalendarPush } from "@/lib/googleCalendarClient";
 import { getSupabase } from "@/lib/supabase";
+import { buildJobEmailDraft } from "@/lib/email";
 import { JOB_PAYMENT_LABELS, JOB_PAYMENT_ORDER } from "@/lib/types";
 import type {
   Assignment,
@@ -64,6 +68,7 @@ import {
   isNegotiatedPackage,
   jobEndDate,
   jobNetReceived,
+  normalizePhone,
   parseTimeStart,
   todayVN,
 } from "@/lib/utils";
@@ -75,6 +80,8 @@ interface JobsTabProps {
   onEditJob: (jobId: string) => void;
   toast: (message: string, tone?: "ok" | "err") => void;
   assignmentResponseUpdates: AssignmentResponse[];
+  highlightJobId: string | null;
+  onHighlightHandled: () => void;
 }
 
 function dateRangeLabel(job: JobWithAssignments): string {
@@ -95,6 +102,8 @@ function OwnerJobCard({
   onQuickGmail,
   onCycleJobPayment,
   onSaveCommission,
+  onReplaceDeclined,
+  onDeleteDeclined,
   payingId,
   jobBusy,
   toast,
@@ -109,17 +118,25 @@ function OwnerJobCard({
   onQuickGmail: (job: JobWithAssignments, assignment: Assignment) => void;
   onCycleJobPayment: (job: JobWithAssignments, next: JobPaymentStatus) => void;
   onSaveCommission: (job: JobWithAssignments, amount: number) => void;
+  onReplaceDeclined: (job: JobWithAssignments, assignment: Assignment, crewId: string, unitPrice: number) => void;
+  onDeleteDeclined: (job: JobWithAssignments, assignment: Assignment) => void;
   payingId: string | null;
   jobBusy: boolean;
   toast: (message: string, tone?: "ok" | "err") => void;
 }) {
   const [copied, setCopied] = useState(false);
   const [commissionDraft, setCommissionDraft] = useState(String(job.commission_amount ?? 0));
+  const [replacementId, setReplacementId] = useState<string | null>(null);
+  const [replacementCrewId, setReplacementCrewId] = useState("");
+  const [replacementUnitPrice, setReplacementUnitPrice] = useState("");
   const maps = buildMapsUrl(job.location, job.maps_url);
   const endDate = jobEndDate(job);
   const ongoing = job.job_date <= today && endDate >= today;
   const past = endDate < today;
-  const totalWage = job.assignments.reduce((sum, a) => sum + a.total_wage, 0);
+  const totalWage = job.assignments.reduce(
+    (sum, assignment) => sum + (assignment.response_status === "declined" ? 0 : assignment.total_wage),
+    0
+  );
   const receivable = Math.max(job.total_price - job.deposit, 0);
   const commissionValue = Math.max(0, Math.round(Number(commissionDraft.replace(/[^\d.-]/g, "")) || 0));
   const netReceived = jobNetReceived(job, commissionValue);
@@ -156,7 +173,14 @@ function OwnerJobCard({
         : "bg-amber-50 text-amber-800 ring-amber-200 hover:bg-amber-100";
 
   return (
-    <article className={cn("overflow-hidden rounded-3xl bg-white shadow-sm ring-1 transition", ongoing ? "ring-2 ring-orange-400" : "ring-stone-200", past ? "opacity-90" : "")}>
+    <article
+      id={`owner-job-${job.id}`}
+      className={cn(
+        "overflow-hidden rounded-3xl bg-white shadow-sm ring-1 transition",
+        ongoing ? "ring-2 ring-orange-400" : "ring-stone-200",
+        past ? "opacity-90" : ""
+      )}
+    >
       <div className="px-4 pb-4 pt-4 sm:px-5">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
@@ -288,15 +312,23 @@ function OwnerJobCard({
           ) : (
             <ul className="mt-2 space-y-1.5">
               {job.assignments.map((a) => {
+                const declined = a.response_status === "declined";
                 const paid = a.payment_status === "Đã trả";
                 const busy = payingId === a.id;
                 const meta = [a.role, a.quantity > 1 ? `SL ${a.quantity}` : null, a.notes].filter(Boolean).join(" · ");
+                const workerPhone = a.worker_phone_normalized || normalizePhone(a.worker_phone);
+                const workerEmail = a.worker_email?.trim().toLowerCase() || "";
+                const replacementOptions = crew.filter((member) => {
+                  const memberPhone = member.phone_normalized || normalizePhone(member.phone);
+                  const memberEmail = member.email?.trim().toLowerCase() || "";
+                  return (!workerPhone || memberPhone !== workerPhone) && (!workerEmail || memberEmail !== workerEmail);
+                });
                 return (
-                  <li key={a.id} className="flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-xl bg-white px-2.5 py-2 ring-1 ring-stone-100">
+                  <li key={a.id} className={cn("flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-xl px-2.5 py-2 ring-1 ring-stone-100", declined ? "bg-stone-50/70" : "bg-white")}>
                     <Avatar name={a.worker_name ?? a.worker_email} size="sm" />
                     <div className="min-w-0 flex-1 basis-32">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <p className="truncate text-sm font-semibold text-stone-900">{a.worker_name || a.worker_email || "AE"}</p>
+                        <p className={cn("truncate text-sm font-semibold", declined ? "text-stone-500 line-through" : "text-stone-900")}>{a.worker_name || a.worker_email || "AE"}</p>
                         <ResponseBadge status={a.response_status} />
                       </div>
                       <p className="truncate text-xs text-stone-500">{meta || "—"}</p>
@@ -305,7 +337,7 @@ function OwnerJobCard({
                           Lý do từ chối: {a.decline_reason}
                         </p>
                       ) : null}
-                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                      {!declined ? <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                         {a.worker_email ? (
                           <>
                             {a.email_sent_at ? (
@@ -337,9 +369,9 @@ function OwnerJobCard({
                             </button>
                           </>
                         )}
-                      </div>
+                      </div> : null}
                     </div>
-                    <p className="shrink-0 text-sm font-bold tabular-nums text-stone-900">
+                    <p className={cn("shrink-0 text-sm font-bold tabular-nums", declined ? "text-stone-400 line-through" : "text-stone-900")}>
                       {formatMoney(a.total_wage)}
                       {a.quantity > 1 ? (
                         <span className="ml-1 text-[11px] font-medium text-stone-400">
@@ -347,21 +379,105 @@ function OwnerJobCard({
                         </span>
                       ) : null}
                     </p>
-                    <button
-                      type="button"
-                      onClick={() => onTogglePayment(a.id, a.payment_status)}
-                      disabled={busy}
-                      title="Bấm để đổi nhanh trạng thái thanh toán"
-                      className={cn(
-                        "inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs font-bold ring-1 ring-inset transition active:scale-95 disabled:opacity-60",
-                        paid
-                          ? "bg-emerald-50 text-emerald-700 ring-emerald-200 hover:bg-emerald-100"
-                          : "bg-amber-50 text-amber-800 ring-amber-200 hover:bg-amber-100"
-                      )}
-                    >
-                      {busy ? <Spinner size={13} /> : paid ? <CheckCircle2 size={14} /> : <Clock size={14} />}
-                      {paid ? "Đã trả công" : "Chưa trả công"}
-                    </button>
+                    {declined ? (
+                      <div className="flex shrink-0 flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReplacementId(a.id);
+                            setReplacementCrewId(replacementOptions[0]?.id ?? "");
+                            setReplacementUnitPrice(String(a.unit_price));
+                          }}
+                          disabled={jobBusy || replacementOptions.length === 0}
+                          className="inline-flex h-8 items-center gap-1 rounded-full bg-sky-50 px-2.5 text-xs font-bold text-sky-700 ring-1 ring-inset ring-sky-200 transition hover:bg-sky-100 disabled:opacity-50"
+                        >
+                          <Users size={13} /> Thay thế AE
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (window.confirm(`Xóa ${a.worker_name || "AE"} khỏi job này?`)) onDeleteDeclined(job, a);
+                          }}
+                          disabled={jobBusy}
+                          className="inline-flex h-8 items-center gap-1 rounded-full bg-rose-50 px-2.5 text-xs font-bold text-rose-700 ring-1 ring-inset ring-rose-200 transition hover:bg-rose-100 disabled:opacity-50"
+                        >
+                          <Trash2 size={13} /> Xóa khỏi job
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onTogglePayment(a.id, a.payment_status)}
+                        disabled={busy}
+                        title="Bấm để đổi nhanh trạng thái thanh toán"
+                        className={cn(
+                          "inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs font-bold ring-1 ring-inset transition active:scale-95 disabled:opacity-60",
+                          paid
+                            ? "bg-emerald-50 text-emerald-700 ring-emerald-200 hover:bg-emerald-100"
+                            : "bg-amber-50 text-amber-800 ring-amber-200 hover:bg-amber-100"
+                        )}
+                      >
+                        {busy ? <Spinner size={13} /> : paid ? <CheckCircle2 size={14} /> : <Clock size={14} />}
+                        {paid ? "Đã trả công" : "Chưa trả công"}
+                      </button>
+                    )}
+                    {declined && replacementId === a.id ? (
+                      <div className="basis-full space-y-2 rounded-xl bg-sky-50/70 p-2.5 ring-1 ring-inset ring-sky-100">
+                        {replacementOptions.length > 0 ? (
+                          <>
+                            <div className="grid gap-2 sm:grid-cols-[1fr_10rem]">
+                              <select
+                                value={replacementCrewId}
+                                onChange={(event) => setReplacementCrewId(event.target.value)}
+                                className="h-10 min-w-0 rounded-xl border border-stone-300 bg-white px-3 text-sm text-stone-900"
+                              >
+                                {replacementOptions.map((member) => (
+                                  <option key={member.id} value={member.id}>
+                                    {member.full_name}{member.phone ? ` · ${member.phone}` : ""}
+                                  </option>
+                                ))}
+                              </select>
+                              <label className="flex h-10 items-center gap-2 rounded-xl border border-stone-300 bg-white px-3 text-xs font-semibold text-stone-600">
+                                Công
+                                <input
+                                  type="number"
+                                  min={0}
+                                  step={1000}
+                                  value={replacementUnitPrice}
+                                  onChange={(event) => setReplacementUnitPrice(event.target.value)}
+                                  className="w-full min-w-0 bg-transparent text-right text-sm font-bold text-stone-900 outline-none"
+                                />
+                              </label>
+                            </div>
+                            <div className="flex justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setReplacementId(null)}
+                                className={cn(btnSecondary, "h-9 px-3")}
+                              >
+                                Hủy
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const amount = Math.max(0, Math.round(Number(replacementUnitPrice) || 0));
+                                  if (window.confirm(`Thay ${a.worker_name || "AE"} bằng AE đã chọn với công ${formatMoney(amount)}?`)) {
+                                    onReplaceDeclined(job, a, replacementCrewId, amount);
+                                    setReplacementId(null);
+                                  }
+                                }}
+                                disabled={!replacementCrewId || jobBusy}
+                                className={cn(btnPrimary, "h-9 px-3")}
+                              >
+                                Xác nhận thay AE
+                              </button>
+                            </div>
+                          </>
+                        ) : (
+                          <p className="text-sm text-stone-600">Chưa có AE khác trong danh bạ. Hãy thêm nhân sự trước khi thay thế.</p>
+                        )}
+                      </div>
+                    ) : null}
                   </li>
                 );
               })}
@@ -422,7 +538,13 @@ function OwnerJobCard({
   );
 }
 
-export default function JobsTab({ onEditJob, toast, assignmentResponseUpdates }: JobsTabProps) {
+export default function JobsTab({
+  onEditJob,
+  toast,
+  assignmentResponseUpdates,
+  highlightJobId,
+  onHighlightHandled,
+}: JobsTabProps) {
   const { jobs, crew, profile, loading, error, reload } = useCrewData();
   const [view, setView] = useState<ViewMode>("calendar");
   const [filter, setFilter] = useState<Filter>("upcoming");
@@ -439,6 +561,7 @@ export default function JobsTab({ onEditJob, toast, assignmentResponseUpdates }:
   const [quickGmail, setQuickGmail] = useState<JobEmailTarget | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<JobWithAssignments | null>(null);
   const [gcalOpen, setGcalOpen] = useState(false);
+  const highlightedNotificationRef = useRef<string | null>(null);
 
   const today = todayVN();
   const todayMonth = today.slice(0, 7);
@@ -522,6 +645,7 @@ export default function JobsTab({ onEditJob, toast, assignmentResponseUpdates }:
       other += j.other_expenses;
       commission += j.commission_amount ?? 0;
       for (const a of j.assignments) {
+        if (a.response_status === "declined") continue;
         crewCost += a.total_wage;
         if (a.payment_status !== "Đã trả") unpaid += a.total_wage;
       }
@@ -563,6 +687,36 @@ export default function JobsTab({ onEditJob, toast, assignmentResponseUpdates }:
     });
   }, [byMonth, filter, today]);
 
+  useEffect(() => {
+    if (!highlightJobId) {
+      highlightedNotificationRef.current = null;
+      return;
+    }
+    const frame = window.requestAnimationFrame(() => {
+      setView("list");
+      setFilter("all");
+      setMonthFilter("all");
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [highlightJobId]);
+
+  useEffect(() => {
+    if (!highlightJobId || view !== "list" || filter !== "all" || monthFilter !== "all") return;
+    if (highlightedNotificationRef.current === highlightJobId) return;
+    const frame = window.requestAnimationFrame(() => {
+      const element = document.getElementById(`owner-job-${highlightJobId}`);
+      if (!element) return;
+      highlightedNotificationRef.current = highlightJobId;
+      element.scrollIntoView({ behavior: "smooth", block: "center" });
+      element.classList.add("ring-4", "ring-rose-400", "animate-pulse");
+      window.setTimeout(() => {
+        element.classList.remove("ring-4", "ring-rose-400", "animate-pulse");
+        onHighlightHandled();
+      }, 3500);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [filter, highlightJobId, jobs, monthFilter, onHighlightHandled, view]);
+
   const handleTogglePayment = async (assignmentId: string, current: string) => {
     if (payingId) return;
     setPayingId(assignmentId);
@@ -602,6 +756,99 @@ export default function JobsTab({ onEditJob, toast, assignmentResponseUpdates }:
       toast(`Đã lưu hoa hồng: ${formatMoney(amount)}.`, "ok");
     } catch (e) {
       toast(`Không lưu được hoa hồng: ${errorMessage(e)}`, "err");
+    } finally {
+      setJobBusy(null);
+    }
+  };
+
+  const handleDeleteDeclined = async (job: JobWithAssignments, assignment: Assignment) => {
+    if (jobBusy) return;
+    setJobBusy(job.id);
+    try {
+      await deleteDeclinedAssignment(getSupabase(), assignment.id);
+      notifyGoogleCalendarPush({
+        action: "push_job",
+        job_id: job.id,
+        removed_assignment_ids: [assignment.id],
+      });
+      await reload();
+      toast("Đã xóa AE đã từ chối khỏi job.", "ok");
+    } catch (e) {
+      toast(`Không xóa được AE khỏi job: ${errorMessage(e)}`, "err");
+    } finally {
+      setJobBusy(null);
+    }
+  };
+
+  const handleReplaceDeclined = async (
+    job: JobWithAssignments,
+    assignment: Assignment,
+    crewId: string,
+    unitPrice: number
+  ) => {
+    if (jobBusy) return;
+    setJobBusy(job.id);
+    try {
+      const supabase = getSupabase();
+      const newAssignmentId = await replaceDeclinedAssignment(supabase, assignment.id, crewId, unitPrice);
+      notifyGoogleCalendarPush({
+        action: "push_job",
+        job_id: job.id,
+        removed_assignment_ids: [assignment.id],
+      });
+      await reload();
+      toast("Đã thay AE. Job mới đang chờ AE xác nhận.", "ok");
+
+      const { data, error: lookupError } = await supabase
+        .from("assignments")
+        .select("*")
+        .eq("id", newAssignmentId)
+        .eq("owner_id", job.owner_id)
+        .maybeSingle();
+      if (lookupError) {
+        console.error(`[CrewSync Jobs] Không tải được AE thay thế để gửi email: ${lookupError.message}`);
+        return;
+      }
+      if (!data) return;
+      const newAssignment = mapAssignmentRow(data as Record<string, unknown>);
+      if (!newAssignment.worker_email) return;
+
+      const emailJob = { ...job, assignments: [newAssignment] };
+      const draft = buildJobEmailDraft(emailJob, newAssignment, profile?.full_name);
+      try {
+        const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+        const token = sessionData.session?.access_token;
+        if (sessionError || !token) throw new Error("Phiên đăng nhập đã hết hạn.");
+        const response = await fetch("/api/send-job-email", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            assignmentId: newAssignment.id,
+            toEmail: draft.to,
+            subject: draft.subject,
+            body: draft.body,
+          }),
+        });
+        const result = (await response.json().catch(() => ({}))) as {
+          mode?: "sent" | "manual_gmail";
+          error?: string;
+        };
+        if (!response.ok) throw new Error(result.error || `Máy chủ trả về lỗi ${response.status}.`);
+        if (result.mode === "sent") {
+          toast(`Đã gửi email lịch cho ${newAssignment.worker_name || "AE thay thế"}.`, "ok");
+        } else {
+          setEmailTargets([{ job: emailJob, assignment: newAssignment }]);
+          toast("AE đã được thay. Hãy duyệt email đang mở để gửi thông báo.", "ok");
+        }
+      } catch (e) {
+        console.error(`[CrewSync Jobs] Gửi email AE thay thế thất bại: ${errorMessage(e)}`);
+        toast(`Đã thay AE nhưng chưa gửi được email: ${errorMessage(e)}`, "err");
+      }
+    } catch (e) {
+      toast(`Không thay được AE: ${errorMessage(e)}`, "err");
     } finally {
       setJobBusy(null);
     }
@@ -862,6 +1109,10 @@ export default function JobsTab({ onEditJob, toast, assignmentResponseUpdates }:
                   onQuickGmail={(j, a) => setQuickGmail({ job: j, assignment: a })}
                   onCycleJobPayment={(j, next) => void handleCycleJobPayment(j, next)}
                   onSaveCommission={(j, amount) => void handleSaveCommission(j, amount)}
+                  onReplaceDeclined={(j, a, crewId, unitPrice) =>
+                    void handleReplaceDeclined(j, a, crewId, unitPrice)
+                  }
+                  onDeleteDeclined={(j, a) => void handleDeleteDeclined(j, a)}
                   payingId={payingId}
                   jobBusy={jobBusy === job.id}
                   toast={toast}

@@ -637,6 +637,7 @@ async function toolGetFinanceSummary(args: Record<string, unknown>, ctx: ToolCon
     totalDeposit += job.deposit;
     totalOtherExpenses += job.other_expenses;
     for (const a of job.assignments) {
+      if (a.response_status === "declined") continue;
       totalCrewCost += a.total_wage;
       if (a.payment_status === PAYMENT_PAID) paidWages += a.total_wage;
     }

@@ -271,7 +271,10 @@ export function mapsEmbedUrl(location: string): string {
 
 /** Thực nhận của chủ job = Giá trị job − Hoa hồng − Tổng tiền công AE − Chi phí khác. */
 export function jobNetReceived(job: JobWithAssignments, commissionOverride?: number): number {
-  const wage = job.assignments.reduce((sum, a) => sum + (Number(a.total_wage) || 0), 0);
+  const wage = job.assignments.reduce(
+    (sum, a) => sum + (a.response_status === "declined" ? 0 : Number(a.total_wage) || 0),
+    0
+  );
   const commission = commissionOverride ?? (Number(job.commission_amount) || 0);
   return (Number(job.total_price) || 0) - commission - wage - (Number(job.other_expenses) || 0);
 }

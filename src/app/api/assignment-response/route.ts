@@ -131,14 +131,7 @@ export async function POST(request: Request): Promise<Response> {
 
   const response = body.response === "accepted" || body.response === "declined" ? body.response : null;
   if (!response) return jsonError(400, "INVALID_RESPONSE", "Phản hồi không hợp lệ.");
-  if (!isSupabaseAdminConfigured()) {
-    return jsonError(
-      503,
-      "SUPABASE_ADMIN_NOT_CONFIGURED",
-      "Chưa cấu hình SUPABASE_SERVICE_ROLE_KEY trên server; chưa lưu phản hồi để tránh thiếu thông báo cho chủ job."
-    );
-  }
-  const admin = getSupabaseAdmin();
+  const admin = isSupabaseAdminConfigured() ? getSupabaseAdmin() : null;
   const reason = typeof body.reason === "string" ? body.reason.trim().slice(0, 300) : "";
 
   const { data, error } = await supabase.rpc("crew_respond_assignment_by_contact", {
@@ -152,26 +145,23 @@ export async function POST(request: Request): Promise<Response> {
     return jsonError(mapped.status, mapped.code, mapped.message);
   }
 
-  let row = firstRow(data);
+  const row = firstRow(data);
   if (!row) {
     return jsonError(404, "ASSIGNMENT_NOT_FOUND", "Không tìm thấy phân công này trong tài khoản của bạn.");
   }
 
-  let hideError: string | null = null;
-  if (response === "declined") {
-    const { data: hiddenRow, error: hideDbError } = await admin
-      .from("assignments")
-      .update({ hidden_by_crew: true })
-      .eq("id", assignmentId)
-      .eq("response_status", "declined")
-      .select("id")
-      .maybeSingle();
-    if (hideDbError || !hiddenRow) {
-      hideError = hideDbError?.message ?? "Không tìm thấy phân công đã từ chối để ẩn.";
-      console.error(`[CrewSync Response] AUTO_HIDE_FAILED · assignment=${assignmentId} · ${hideError}`);
-    } else {
-      row = { ...row, hidden_by_crew: true };
-    }
+  const { data: notificationCreated, error: notificationError } = await supabase.rpc(
+    "create_assignment_response_notification",
+    { p_assignment_id: assignmentId }
+  );
+  if (notificationError || notificationCreated !== true) {
+    const message = notificationError?.message ?? "RPC không xác nhận đã tạo thông báo.";
+    console.error(`[CrewSync Response] NOTIFICATION_CREATE_FAILED · assignment=${assignmentId} · ${message}`);
+    return jsonError(
+      500,
+      "NOTIFICATION_CREATE_FAILED",
+      `Đã lưu phản hồi nhưng không tạo được thông báo trong ứng dụng cho chủ job: ${message}`
+    );
   }
 
   after(async () => {
@@ -184,49 +174,18 @@ export async function POST(request: Request): Promise<Response> {
         );
       }
     }
-    await notifyOwnerByEmail(row, admin);
+    if (admin) {
+      try {
+        await notifyOwnerByEmail(row, admin);
+      } catch (e) {
+        console.error(
+          `[CrewSync Response Mail] UNEXPECTED_FAILURE · assignment=${row.assignment_id} · ${errorMessage(e)}`
+        );
+      }
+    } else {
+      console.error("[CrewSync Response Mail] SUPABASE_ADMIN_NOT_CONFIGURED · đã tạo thông báo trong app; bỏ qua email.");
+    }
   });
-
-  if (row.owner_id && row.owner_id !== authResult.auth.userId) {
-    const accepted = row.response_status === "accepted";
-    const worker = row.worker_name?.trim() || "AE";
-    const jobTitle = row.job_title?.trim() || "(job)";
-    const dateLabel = row.job_date ? formatDateVN(String(row.job_date).slice(0, 10)) : "Chưa có ngày";
-    const statusLabel = accepted ? "Đã đồng ý nhận" : "Đã từ chối";
-    const bodyLines = [`${worker} ${statusLabel} job "${jobTitle}"`, `Ngày job: ${dateLabel}`];
-    if (!accepted && row.decline_reason?.trim()) {
-      bodyLines.push(`Lý do: ${row.decline_reason.trim()}`);
-    }
-    const { error: notificationError } = await admin.from("notifications").insert({
-      recipient_id: row.owner_id,
-      actor_id: authResult.auth.userId,
-      actor_name: row.worker_name,
-      actor_email: null,
-      type: "assignment_response",
-      title: `${worker} ${accepted ? "đã đồng ý nhận" : "đã từ chối"} job`,
-      body: bodyLines.join(" · "),
-      job_id: row.job_id,
-      assignment_id: row.assignment_id,
-    });
-    if (notificationError) {
-      console.error(
-        `[CrewSync Response] NOTIFICATION_CREATE_FAILED · assignment=${row.assignment_id} · ${notificationError.message}`
-      );
-      return jsonError(
-        500,
-        "NOTIFICATION_CREATE_FAILED",
-        `Đã lưu phản hồi ${statusLabel.toLowerCase()} nhưng không tạo được thông báo trong ứng dụng cho chủ job: ${notificationError.message}`
-      );
-    }
-  }
-
-  if (hideError) {
-    return jsonError(
-      500,
-      "ASSIGNMENT_HIDE_FAILED",
-      `Đã lưu phản hồi từ chối nhưng chưa ẩn được job khỏi tài khoản của bạn: ${hideError}`
-    );
-  }
 
   return Response.json({
     ok: true,

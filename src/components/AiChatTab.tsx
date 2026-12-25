@@ -133,7 +133,10 @@ function ChatJobCard({
   const [copied, setCopied] = useState(false);
   const isDeleted = job.status === "Đã xóa";
   const maps = buildMapsUrl(job.location, job.maps_url);
-  const totalWage = job.assignments.reduce((sum, a) => sum + a.total_wage, 0);
+  const totalWage = job.assignments.reduce(
+    (sum, assignment) => sum + (assignment.response_status === "declined" ? 0 : assignment.total_wage),
+    0
+  );
   const hasRange = Boolean(job.end_date && job.end_date !== job.job_date);
   const dateLabel = hasRange ? `${formatDateVN(job.job_date)} → ${formatDateVN(job.end_date)}` : formatDateVN(job.job_date);
 
@@ -212,7 +215,9 @@ function ChatJobCard({
                       </span>
                     ) : null}
                     <span className="ml-auto flex items-center gap-2">
-                      <span className="font-semibold tabular-nums text-stone-800">{formatMoney(a.total_wage)}</span>
+                      <span className={cn("font-semibold tabular-nums", a.response_status === "declined" ? "text-stone-400 line-through" : "text-stone-800")}>
+                        {formatMoney(a.total_wage)}
+                      </span>
                       <PaymentBadge status={a.payment_status} />
                     </span>
                   </div>

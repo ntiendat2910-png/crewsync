@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Briefcase,
@@ -39,6 +39,10 @@ interface AssignedTabProps {
   active: boolean;
   toast: (message: string, tone?: "ok" | "err") => void;
   onAssignmentResponse: (response: AssignmentResponse) => void;
+  onPendingCount: (count: number) => void;
+  highlightAssignmentId: string | null;
+  highlightJobId: string | null;
+  onHighlightHandled: () => void;
 }
 
 function rangeLabel(row: AssignedJob): string {
@@ -49,7 +53,15 @@ function rangeLabel(row: AssignedJob): string {
   return formatDateVN(row.jobDate);
 }
 
-export default function AssignedTab({ active, toast, onAssignmentResponse }: AssignedTabProps) {
+export default function AssignedTab({
+  active,
+  toast,
+  onAssignmentResponse,
+  onPendingCount,
+  highlightAssignmentId,
+  highlightJobId,
+  onHighlightHandled,
+}: AssignedTabProps) {
   const { jobs } = useCrewData();
   const [rows, setRows] = useState<AssignedJob[]>([]);
   const [responses, setResponses] = useState<AssignmentResponse[]>([]);
@@ -59,10 +71,10 @@ export default function AssignedTab({ active, toast, onAssignmentResponse }: Ass
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [decliningKey, setDecliningKey] = useState<string | null>(null);
   const [declineReason, setDeclineReason] = useState("");
+  const highlightedNotificationRef = useRef<string | null>(null);
 
   // `jobs` đổi tham chiếu mỗi lần reload dữ liệu chung → đồng bộ lại danh sách job đi phụ.
   useEffect(() => {
-    if (!active) return;
     let alive = true;
     (async () => {
       await Promise.resolve();
@@ -91,7 +103,7 @@ export default function AssignedTab({ active, toast, onAssignmentResponse }: Ass
     return () => {
       alive = false;
     };
-  }, [active, jobs, tick]);
+  }, [jobs, tick]);
 
   const today = todayVN();
 
@@ -151,6 +163,33 @@ export default function AssignedTab({ active, toast, onAssignmentResponse }: Ass
       return ua ? da.localeCompare(db) : db.localeCompare(da);
     });
   }, [viewRows, today]);
+
+  useEffect(() => {
+    onPendingCount(viewRows.filter(({ response }) => response?.response_status !== "accepted").length);
+  }, [onPendingCount, viewRows]);
+
+  useEffect(() => {
+    const highlightId = highlightAssignmentId ?? highlightJobId;
+    if (!active || !highlightId) {
+      highlightedNotificationRef.current = null;
+      return;
+    }
+    if (highlightedNotificationRef.current === highlightId) return;
+    const target = sorted.find(({ row, assignmentId }) =>
+      highlightAssignmentId ? assignmentId === highlightAssignmentId : row.jobId === highlightJobId
+    );
+    if (!target) return;
+    const elementId = `assigned-job-${target.assignmentId ?? target.row.key}`;
+    const element = document.getElementById(elementId);
+    if (!element) return;
+    highlightedNotificationRef.current = highlightId;
+    element.scrollIntoView({ behavior: "smooth", block: "center" });
+    element.classList.add("ring-4", "ring-rose-400", "animate-pulse");
+    window.setTimeout(() => {
+      element.classList.remove("ring-4", "ring-rose-400", "animate-pulse");
+      onHighlightHandled();
+    }, 3500);
+  }, [active, highlightAssignmentId, highlightJobId, onHighlightHandled, sorted]);
 
   const upsertResponse = (next: AssignmentResponse) => {
     setResponses((prev) => [...prev.filter((r) => r.assignment_id !== next.assignment_id), next]);
@@ -298,6 +337,7 @@ export default function AssignedTab({ active, toast, onAssignmentResponse }: Ass
             return (
               <article
                 key={row.key}
+                id={`assigned-job-${assignmentId ?? row.key}`}
                 className={cn(
                   "overflow-hidden rounded-3xl bg-white shadow-sm ring-1 transition",
                   ongoing ? "ring-2 ring-orange-400" : "ring-stone-200",

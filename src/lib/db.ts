@@ -495,6 +495,37 @@ export async function fetchNotifications(
   };
 }
 
+export interface NotificationTabCounts {
+  jobAssigned: number;
+  assignmentResponse: number;
+}
+
+export async function fetchNotificationTabCounts(
+  supabase: SupabaseClient,
+  userId: string
+): Promise<NotificationTabCounts> {
+  const [assignedRes, responseRes] = await Promise.all([
+    supabase
+      .from("notifications")
+      .select("id", { count: "exact", head: true })
+      .eq("recipient_id", userId)
+      .eq("is_read", false)
+      .in("type", ["job_assigned", "assignment_received"]),
+    supabase
+      .from("notifications")
+      .select("id", { count: "exact", head: true })
+      .eq("recipient_id", userId)
+      .eq("is_read", false)
+      .eq("type", "assignment_response"),
+  ]);
+  if (assignedRes.error) throw dbError("DB_NOTIFICATIONS", "count unread assigned-job notifications", assignedRes.error);
+  if (responseRes.error) throw dbError("DB_NOTIFICATIONS", "count unread assignment-response notifications", responseRes.error);
+  return {
+    jobAssigned: assignedRes.count ?? 0,
+    assignmentResponse: responseRes.count ?? 0,
+  };
+}
+
 export async function markNotificationRead(supabase: SupabaseClient, id: string): Promise<void> {
   const { error } = await supabase.from("notifications").update({ is_read: true }).eq("id", id);
   if (error) throw dbError("DB_NOTIFICATIONS_UPDATE", "update notifications.is_read", error);
@@ -596,6 +627,30 @@ export async function updateAssignmentPayment(
 ): Promise<void> {
   const { error } = await supabase.from("assignments").update({ payment_status: status }).eq("id", assignmentId);
   if (error) throw dbError("DB_ASSIGNMENTS_UPDATE", "update assignments.payment_status", error);
+}
+
+export async function deleteDeclinedAssignment(supabase: SupabaseClient, assignmentId: string): Promise<void> {
+  const { data, error } = await supabase.rpc("delete_declined_assignment", { p_assignment_id: assignmentId });
+  if (error) throw dbError("RPC_DELETE_DECLINED_ASSIGNMENT", "rpc delete_declined_assignment", error);
+  if (data !== true) throw new DbError("RPC_DELETE_DECLINED_ASSIGNMENT", "Không tìm thấy AE đã từ chối trong job này.");
+}
+
+export async function replaceDeclinedAssignment(
+  supabase: SupabaseClient,
+  assignmentId: string,
+  crewId: string,
+  unitPrice: number
+): Promise<string> {
+  const { data, error } = await supabase.rpc("replace_declined_assignment", {
+    p_assignment_id: assignmentId,
+    p_crew_id: crewId,
+    p_unit_price: Math.max(0, Math.round(unitPrice)),
+  });
+  if (error) throw dbError("RPC_REPLACE_DECLINED_ASSIGNMENT", "rpc replace_declined_assignment", error);
+  if (typeof data !== "string" || !data) {
+    throw new DbError("RPC_REPLACE_DECLINED_ASSIGNMENT", "Không nhận được mã phân công của AE thay thế.");
+  }
+  return data;
 }
 
 /** Đổi nhanh trạng thái thanh toán của job (Chưa trả tiền / Đã cọc / Đã trả đủ). */

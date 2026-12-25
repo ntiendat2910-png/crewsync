@@ -641,7 +641,13 @@ export default function EditJobModal({ job = null, initialDate, onClose, onSaved
   };
 
   const previewLink = buildMapsUrl(form.location, form.maps_url);
-  const totalWageDraft = rows.reduce((sum, r) => sum + rowWage(r), 0);
+  const declinedAssignmentIds = new Set(
+    (job?.assignments ?? []).filter((assignment) => assignment.response_status === "declined").map((assignment) => assignment.id)
+  );
+  const totalWageDraft = rows.reduce(
+    (sum, row) => sum + (row.id && declinedAssignmentIds.has(row.id) ? 0 : rowWage(row)),
+    0
+  );
   const receivableDraft = Math.max(parseMoney(form.total_price) - parseMoney(form.deposit), 0);
   const otherDraft = isNegotiatedPackage(form.package_code) ? 0 : Math.max(0, parseMoney(form.other_expenses));
   const netReceivedDraft =
@@ -1093,7 +1099,9 @@ export default function EditJobModal({ job = null, initialDate, onClose, onSaved
                           <span className="text-[10px] font-semibold uppercase tracking-wide text-stone-400">
                             {qtyNum > 1 ? `${qtyNum} × ${formatMoney(parseMoney(r.unit_price))}` : "Thành tiền"}
                           </span>
-                          <span className="text-sm font-bold tabular-nums text-orange-700">{formatMoney(rowWage(r))}</span>
+                          <span className={cn("text-sm font-bold tabular-nums", r.id && declinedAssignmentIds.has(r.id) ? "text-stone-400 line-through" : "text-orange-700")}>
+                            {formatMoney(rowWage(r))}
+                          </span>
                         </div>
                       </div>
                       <div className="flex flex-wrap items-center gap-2">

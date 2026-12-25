@@ -29,7 +29,8 @@ import SearchBar from "./SearchBar";
 import { Spinner } from "./ui";
 import { clearLocalChat } from "@/lib/chatStore";
 import { getSupabase } from "@/lib/supabase";
-import type { AssignmentResponse, CrewMember, JobWithAssignments } from "@/lib/types";
+import type { AppNotification, AssignmentResponse, CrewMember, JobWithAssignments } from "@/lib/types";
+import type { NotificationTabCounts } from "@/lib/db";
 import { cn } from "@/lib/utils";
 
 type TabKey = "ai" | "jobs" | "assigned" | "reconcile";
@@ -62,6 +63,16 @@ function Splash() {
 function AppShell({ session }: { session: Session }) {
   const { profile, userEmail, userId, jobs, reload } = useCrewData();
   const [tab, setTab] = useState<TabKey>("ai");
+  const [unreadNotificationCounts, setUnreadNotificationCounts] = useState<NotificationTabCounts>({
+    jobAssigned: 0,
+    assignmentResponse: 0,
+  });
+  const [pendingAssignmentCount, setPendingAssignmentCount] = useState(0);
+  const [notificationTarget, setNotificationTarget] = useState<{
+    tab: "jobs" | "assigned";
+    jobId: string;
+    assignmentId: string | null;
+  } | null>(null);
 
   const [toastState, setToastState] = useState<{ id: number; message: string; tone: ToastTone } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -136,6 +147,23 @@ function AppShell({ session }: { session: Session }) {
     setEditJob({ jobId });
   }, []);
 
+  const handleOpenNotification = useCallback((item: AppNotification) => {
+    if (!item.job_id) return;
+    if (item.type === "job_assigned" || item.type === "assignment_received") {
+      setNotificationTarget({ tab: "assigned", jobId: item.job_id, assignmentId: item.assignment_id });
+      setTab("assigned");
+      return;
+    }
+    if (item.type === "assignment_response") {
+      setNotificationTarget({ tab: "jobs", jobId: item.job_id, assignmentId: item.assignment_id });
+      setTab("jobs");
+      return;
+    }
+    handleOpenJob(item.job_id);
+  }, [handleOpenJob]);
+
+  const clearNotificationTarget = useCallback(() => setNotificationTarget(null), []);
+
   const handleReconcile = useCallback((target: ReconcileTarget) => {
     setReconcileTarget(target);
     setReconcileStamp((s) => s + 1);
@@ -189,7 +217,13 @@ function AppShell({ session }: { session: Session }) {
               <SearchBar onOpenJob={handleOpenJob} onReconcile={handleReconcile} onEditCrew={handleEditCrew} />
             </div>
 
-            <NotificationBell userId={userId} refreshKey={tab} onOpenJob={handleOpenJob} />
+            <NotificationBell
+              userId={userId}
+              refreshKey={tab}
+              onUnreadCounts={setUnreadNotificationCounts}
+              onOpenNotification={handleOpenNotification}
+              onOpenJob={handleOpenJob}
+            />
 
             <button
               type="button"
@@ -226,7 +260,22 @@ function AppShell({ session }: { session: Session }) {
                     : "text-stone-600 hover:text-stone-900"
                 )}
               >
-                <t.icon size={17} strokeWidth={tab === t.key ? 2.4 : 2} />
+                <span className="relative">
+                  <t.icon size={17} strokeWidth={tab === t.key ? 2.4 : 2} />
+                  {(() => {
+                    const count =
+                      t.key === "assigned"
+                        ? pendingAssignmentCount + unreadNotificationCounts.jobAssigned
+                        : t.key === "jobs"
+                          ? unreadNotificationCounts.assignmentResponse
+                          : 0;
+                    return count > 0 ? (
+                      <span className="absolute -right-3 -top-2 grid h-4 min-w-4 place-items-center rounded-full bg-rose-600 px-1 text-[10px] font-extrabold leading-none text-white">
+                        {count > 99 ? "99+" : count}
+                      </span>
+                    ) : null;
+                  })()}
+                </span>
                 {t.label}
               </button>
             ))}
@@ -255,6 +304,8 @@ function AppShell({ session }: { session: Session }) {
               onEditJob={handleOpenJob}
               toast={toast}
               assignmentResponseUpdates={assignmentResponseUpdates}
+              highlightJobId={notificationTarget?.tab === "jobs" ? notificationTarget.jobId : null}
+              onHighlightHandled={clearNotificationTarget}
             />
           </div>
 
@@ -268,6 +319,10 @@ function AppShell({ session }: { session: Session }) {
               active={tab === "assigned"}
               toast={toast}
               onAssignmentResponse={handleAssignmentResponse}
+              onPendingCount={setPendingAssignmentCount}
+              highlightAssignmentId={notificationTarget?.tab === "assigned" ? notificationTarget.assignmentId : null}
+              highlightJobId={notificationTarget?.tab === "assigned" ? notificationTarget.jobId : null}
+              onHighlightHandled={clearNotificationTarget}
             />
           </div>
 
@@ -306,8 +361,21 @@ function AppShell({ session }: { session: Session }) {
                   active ? "text-orange-600" : "text-stone-500 active:text-stone-800"
                 )}
               >
-                <span className={cn("grid h-7 w-12 place-items-center rounded-full transition", active ? "bg-orange-100" : "")}>
+                <span className={cn("relative grid h-7 w-12 place-items-center rounded-full transition", active ? "bg-orange-100" : "")}>
                   <t.icon size={20} strokeWidth={active ? 2.4 : 2} />
+                  {(() => {
+                    const count =
+                      t.key === "assigned"
+                        ? pendingAssignmentCount + unreadNotificationCounts.jobAssigned
+                        : t.key === "jobs"
+                          ? unreadNotificationCounts.assignmentResponse
+                          : 0;
+                    return count > 0 ? (
+                      <span className="absolute right-0 top-0 grid h-4 min-w-4 place-items-center rounded-full bg-rose-600 px-1 text-[10px] font-extrabold leading-none text-white">
+                        {count > 99 ? "99+" : count}
+                      </span>
+                    ) : null;
+                  })()}
                 </span>
                 <span className="truncate">{t.short}</span>
               </button>

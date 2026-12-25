@@ -2,7 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Bell, CheckCheck } from "lucide-react";
-import { fetchNotifications, markAllNotificationsRead, markNotificationRead } from "@/lib/db";
+import {
+  fetchNotificationTabCounts,
+  fetchNotifications,
+  markAllNotificationsRead,
+  markNotificationRead,
+  type NotificationTabCounts,
+} from "@/lib/db";
 import { getSupabase } from "@/lib/supabase";
 import type { AppNotification } from "@/lib/types";
 import { cn, errorMessage } from "@/lib/utils";
@@ -11,6 +17,8 @@ import { Spinner } from "./ui";
 interface NotificationBellProps {
   userId: string;
   refreshKey?: string;
+  onUnreadCounts?: (counts: NotificationTabCounts) => void;
+  onOpenNotification?: (item: AppNotification) => void;
   onOpenJob?: (jobId: string) => void;
 }
 
@@ -27,10 +35,17 @@ function timeLabel(iso: string): string {
   });
 }
 
-export default function NotificationBell({ userId, refreshKey, onOpenJob }: NotificationBellProps) {
+export default function NotificationBell({
+  userId,
+  refreshKey,
+  onUnreadCounts,
+  onOpenNotification,
+  onOpenJob,
+}: NotificationBellProps) {
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<AppNotification[]>([]);
   const [unread, setUnread] = useState(0);
+  const [tabCounts, setTabCounts] = useState<NotificationTabCounts>({ jobAssigned: 0, assignmentResponse: 0 });
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -41,13 +56,20 @@ export default function NotificationBell({ userId, refreshKey, onOpenJob }: Noti
       const data = await fetchNotifications(getSupabase(), userId);
       setItems(data.items);
       setUnread(data.unread);
+      try {
+        const counts = await fetchNotificationTabCounts(getSupabase(), userId);
+        setTabCounts(counts);
+        onUnreadCounts?.(counts);
+      } catch (e) {
+        console.error(`[CrewSync] Không tải được số thông báo theo tab: ${errorMessage(e)}`);
+      }
     } catch (e) {
       // Bảng notifications có thể chưa được tạo (chưa chạy migration) — không được làm hỏng app.
       console.error(`[CrewSync] Không tải được thông báo: ${errorMessage(e)}`);
     } finally {
       setLoading(false);
     }
-  }, [userId]);
+  }, [onUnreadCounts, userId]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => void load(), 0);
@@ -78,8 +100,12 @@ export default function NotificationBell({ userId, refreshKey, onOpenJob }: Noti
     };
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onVisibilityChange);
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === "visible") schedule();
+    }, 30_000);
     return () => {
       if (timer !== null) window.clearTimeout(timer);
+      window.clearInterval(interval);
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       void supabase.removeChannel(channel);
@@ -103,19 +129,24 @@ export default function NotificationBell({ userId, refreshKey, onOpenJob }: Noti
   }, [open]);
 
   const handleOpenItem = async (item: AppNotification) => {
+    setOpen(false);
     if (!item.is_read) {
       setItems((prev) => prev.map((n) => (n.id === item.id ? { ...n, is_read: true } : n)));
       setUnread((n) => Math.max(0, n - 1));
       try {
         await markNotificationRead(getSupabase(), item.id);
+        const nextCounts = {
+          jobAssigned: Math.max(0, tabCounts.jobAssigned - (item.type === "job_assigned" || item.type === "assignment_received" ? 1 : 0)),
+          assignmentResponse: Math.max(0, tabCounts.assignmentResponse - (item.type === "assignment_response" ? 1 : 0)),
+        };
+        setTabCounts(nextCounts);
+        onUnreadCounts?.(nextCounts);
       } catch (e) {
         console.error(`[CrewSync] Không đánh dấu đã đọc được: ${errorMessage(e)}`);
       }
     }
-    if (item.job_id && onOpenJob) {
-      setOpen(false);
-      onOpenJob(item.job_id);
-    }
+    if (item.job_id && onOpenNotification) onOpenNotification(item);
+    else if (item.job_id && onOpenJob) onOpenJob(item.job_id);
   };
 
   const handleMarkAll = async () => {
@@ -125,6 +156,9 @@ export default function NotificationBell({ userId, refreshKey, onOpenJob }: Noti
       await markAllNotificationsRead(getSupabase(), userId);
       setItems((prev) => prev.map((n) => ({ ...n, is_read: true })));
       setUnread(0);
+      const nextCounts = { jobAssigned: 0, assignmentResponse: 0 };
+      setTabCounts(nextCounts);
+      onUnreadCounts?.(nextCounts);
     } catch (e) {
       console.error(`[CrewSync] Không đánh dấu đã đọc được: ${errorMessage(e)}`);
     } finally {

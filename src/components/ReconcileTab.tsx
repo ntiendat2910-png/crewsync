@@ -235,6 +235,7 @@ export default function ReconcileTab({ target, toast, onEditCrew, onAddCrew }: R
     const out: Array<{ job: JobWithAssignments; items: Assignment[] }> = [];
     for (const job of jobs) {
       const items = job.assignments.filter((a) => {
+        if (a.response_status === "declined") return false;
         const ae = (a.worker_email ?? "").trim().toLowerCase();
         const assignmentPhone =
           normalizePhone(a.worker_phone_normalized) ?? normalizePhone(a.worker_phone);

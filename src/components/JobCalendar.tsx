@@ -306,7 +306,10 @@ function CalendarEventModal({
   if (ev.kind === "owner" && ev.job) {
     const job = ev.job;
     const maps = buildMapsUrl(job.location, job.maps_url);
-    const totalWage = job.assignments.reduce((sum, a) => sum + a.total_wage, 0);
+    const totalWage = job.assignments.reduce(
+      (sum, assignment) => sum + (assignment.response_status === "declined" ? 0 : assignment.total_wage),
+      0
+    );
     const receivable = Math.max(job.total_price - job.deposit, 0);
     const dateLabel =
       job.end_date && job.end_date !== job.job_date
@@ -426,7 +429,9 @@ function CalendarEventModal({
                         {[a.role, a.quantity > 1 ? `SL ${a.quantity}` : null].filter(Boolean).join(" · ") || "—"}
                       </p>
                     </div>
-                    <p className="shrink-0 text-sm font-bold tabular-nums text-stone-900">{formatMoney(a.total_wage)}</p>
+                    <p className={cn("shrink-0 text-sm font-bold tabular-nums", a.response_status === "declined" ? "text-stone-400 line-through" : "text-stone-900")}>
+                      {formatMoney(a.total_wage)}
+                    </p>
                     <PaymentBadge status={a.payment_status} />
                   </li>
                 ))}
