@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  CreditCard,
   FileSpreadsheet,
   Mail,
   MapPin,
@@ -32,9 +33,11 @@ import JobEmailApproval, { type JobEmailTarget } from "./JobEmailApproval";
 import GoogleCalendarModal from "./GoogleCalendarModal";
 import QuickGmailModal from "./QuickGmailModal";
 import SeedCard from "./SeedCard";
-import { Avatar, Badge, btnPrimary, btnSecondary, btnSoft, EmptyState, JobStatusBadge, ResponseBadge, Spinner } from "./ui";
+import VietQRModal from "./VietQRModal";
+import { Avatar, Badge, btnPrimary, btnSecondary, btnSoft, EmptyState, JobStatusBadge, Modal, ResponseBadge, Spinner } from "./ui";
 import {
   deleteDeclinedAssignment,
+  fetchCrewPaymentInfo,
   fetchMyAssignedJobs,
   fetchMyAssignmentResponses,
   mapAssignmentRow,
@@ -52,6 +55,7 @@ import type {
   AssignmentResponse,
   CalendarAssignedJob,
   CrewMember,
+  CrewPaymentInfo,
   JobPaymentStatus,
   JobWithAssignments,
 } from "@/lib/types";
@@ -78,6 +82,8 @@ type ViewMode = "calendar" | "list";
 
 interface JobsTabProps {
   onEditJob: (jobId: string) => void;
+  onEditCrew: (member: CrewMember) => void;
+  onAddCrew: (initialValues?: { fullName?: string; phone?: string; email?: string }) => void;
   toast: (message: string, tone?: "ok" | "err") => void;
   assignmentResponseUpdates: AssignmentResponse[];
   highlightJobId: string | null;
@@ -104,6 +110,8 @@ function OwnerJobCard({
   onSaveCommission,
   onReplaceDeclined,
   onDeleteDeclined,
+  onOpenPaymentQr,
+  qrLoadingId,
   payingId,
   jobBusy,
   toast,
@@ -120,6 +128,8 @@ function OwnerJobCard({
   onSaveCommission: (job: JobWithAssignments, amount: number) => void;
   onReplaceDeclined: (job: JobWithAssignments, assignment: Assignment, crewId: string, unitPrice: number) => void;
   onDeleteDeclined: (job: JobWithAssignments, assignment: Assignment) => void;
+  onOpenPaymentQr: (job: JobWithAssignments, assignment: Assignment) => void;
+  qrLoadingId: string | null;
   payingId: string | null;
   jobBusy: boolean;
   toast: (message: string, tone?: "ok" | "err") => void;
@@ -405,21 +415,35 @@ function OwnerJobCard({
                         </button>
                       </div>
                     ) : (
-                      <button
-                        type="button"
-                        onClick={() => onTogglePayment(a.id, a.payment_status)}
-                        disabled={busy}
-                        title="Bấm để đổi nhanh trạng thái thanh toán"
-                        className={cn(
-                          "inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs font-bold ring-1 ring-inset transition active:scale-95 disabled:opacity-60",
-                          paid
-                            ? "bg-emerald-50 text-emerald-700 ring-emerald-200 hover:bg-emerald-100"
-                            : "bg-amber-50 text-amber-800 ring-amber-200 hover:bg-amber-100"
-                        )}
-                      >
-                        {busy ? <Spinner size={13} /> : paid ? <CheckCircle2 size={14} /> : <Clock size={14} />}
-                        {paid ? "Đã trả công" : "Chưa trả công"}
-                      </button>
+                      <div className="flex shrink-0 flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => onTogglePayment(a.id, a.payment_status)}
+                          disabled={busy}
+                          title="Bấm để đổi nhanh trạng thái thanh toán"
+                          className={cn(
+                            "inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs font-bold ring-1 ring-inset transition active:scale-95 disabled:opacity-60",
+                            paid
+                              ? "bg-emerald-50 text-emerald-700 ring-emerald-200 hover:bg-emerald-100"
+                              : "bg-amber-50 text-amber-800 ring-amber-200 hover:bg-amber-100"
+                          )}
+                        >
+                          {busy ? <Spinner size={13} /> : paid ? <CheckCircle2 size={14} /> : <Clock size={14} />}
+                          {paid ? "Đã trả công" : "Chưa trả công"}
+                        </button>
+                        {a.total_wage > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => onOpenPaymentQr(job, a)}
+                            disabled={qrLoadingId === a.id}
+                            className="inline-flex h-8 items-center gap-1 rounded-full bg-sky-50 px-2.5 text-xs font-bold text-sky-700 ring-1 ring-inset ring-sky-200 transition hover:bg-sky-100 disabled:opacity-60"
+                            title="Tạo mã QR trả công cho AE"
+                          >
+                            {qrLoadingId === a.id ? <Spinner size={13} /> : <CreditCard size={14} />}
+                            QR trả công
+                          </button>
+                        ) : null}
+                      </div>
                     )}
                     {declined && replacementId === a.id ? (
                       <div className="basis-full space-y-2 rounded-xl bg-sky-50/70 p-2.5 ring-1 ring-inset ring-sky-100">
@@ -540,6 +564,8 @@ function OwnerJobCard({
 
 export default function JobsTab({
   onEditJob,
+  onEditCrew,
+  onAddCrew,
   toast,
   assignmentResponseUpdates,
   highlightJobId,
@@ -561,6 +587,20 @@ export default function JobsTab({
   const [quickGmail, setQuickGmail] = useState<JobEmailTarget | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<JobWithAssignments | null>(null);
   const [gcalOpen, setGcalOpen] = useState(false);
+  const [qrLoadingId, setQrLoadingId] = useState<string | null>(null);
+  const [paymentQr, setPaymentQr] = useState<{
+    paymentInfo: CrewPaymentInfo;
+    amount: number;
+    addInfo: string;
+    assignmentId: string;
+    paymentStatus: string;
+  } | null>(null);
+  const [missingPaymentInfo, setMissingPaymentInfo] = useState<{
+    member: CrewMember | null;
+    name: string;
+    phone: string | null;
+    email: string | null;
+  } | null>(null);
   const highlightedNotificationRef = useRef<string | null>(null);
 
   const today = todayVN();
@@ -718,7 +758,7 @@ export default function JobsTab({
   }, [filter, highlightJobId, jobs, monthFilter, onHighlightHandled, view]);
 
   const handleTogglePayment = async (assignmentId: string, current: string) => {
-    if (payingId) return;
+    if (payingId) return false;
     setPayingId(assignmentId);
     const next = current === "Đã trả" ? "Chưa trả" : "Đã trả";
     try {
@@ -726,10 +766,56 @@ export default function JobsTab({
       notifyGoogleCalendarPush({ action: "push_assignment", assignment_id: assignmentId });
       await reload();
       toast(`Đã cập nhật công AE: ${next}.`, "ok");
+      return true;
     } catch (e) {
       toast(`Không cập nhật được thanh toán: ${errorMessage(e)}`, "err");
+      return false;
     } finally {
       setPayingId(null);
+    }
+  };
+
+  const handleOpenPaymentQr = async (job: JobWithAssignments, assignment: Assignment) => {
+    if (qrLoadingId) return;
+    const phone = normalizePhone(assignment.worker_phone_normalized) ?? normalizePhone(assignment.worker_phone);
+    const email = assignment.worker_email?.trim().toLowerCase() ?? "";
+    const member = crew.find((candidate) => {
+      const candidatePhone = normalizePhone(candidate.phone_normalized) ?? normalizePhone(candidate.phone);
+      return (phone && candidatePhone === phone) || (email && candidate.email?.trim().toLowerCase() === email);
+    }) ?? null;
+    if (!phone) {
+      setMissingPaymentInfo({
+        member,
+        name: assignment.worker_name || member?.full_name || "AE",
+        phone: normalizePhone(assignment.worker_phone) ?? member?.phone ?? null,
+        email: assignment.worker_email ?? member?.email ?? null,
+      });
+      return;
+    }
+
+    setQrLoadingId(assignment.id);
+    try {
+      const paymentInfo = await fetchCrewPaymentInfo(getSupabase(), phone);
+      if (!paymentInfo.bank_name || !paymentInfo.bank_account_number) {
+        setMissingPaymentInfo({
+          member,
+          name: assignment.worker_name || member?.full_name || "AE",
+          phone,
+          email: assignment.worker_email ?? member?.email ?? null,
+        });
+        return;
+      }
+      setPaymentQr({
+        paymentInfo,
+        amount: assignment.total_wage,
+        addInfo: `Cong ${job.title}`,
+        assignmentId: assignment.id,
+        paymentStatus: assignment.payment_status,
+      });
+    } catch (e) {
+      toast(`Không tải được thông tin nhận tiền của AE: ${errorMessage(e)}`, "err");
+    } finally {
+      setQrLoadingId(null);
     }
   };
 
@@ -1113,6 +1199,8 @@ export default function JobsTab({
                     void handleReplaceDeclined(j, a, crewId, unitPrice)
                   }
                   onDeleteDeclined={(j, a) => void handleDeleteDeclined(j, a)}
+                  onOpenPaymentQr={handleOpenPaymentQr}
+                  qrLoadingId={qrLoadingId}
                   payingId={payingId}
                   jobBusy={jobBusy === job.id}
                   toast={toast}
@@ -1124,6 +1212,55 @@ export default function JobsTab({
       )}
 
       {importOpen ? <ImportSheetModal onClose={() => setImportOpen(false)} toast={toast} /> : null}
+
+      {paymentQr ? (
+        <VietQRModal
+          paymentInfo={paymentQr.paymentInfo}
+          amount={paymentQr.amount}
+          addInfo={paymentQr.addInfo}
+          onClose={() => setPaymentQr(null)}
+          onMarkPaid={paymentQr.paymentStatus === "Đã trả" ? undefined : async () => {
+            const updated = await handleTogglePayment(paymentQr.assignmentId, paymentQr.paymentStatus);
+            if (updated) setPaymentQr(null);
+          }}
+        />
+      ) : null}
+
+      {missingPaymentInfo ? (
+        <Modal
+          title="AE chưa có thông tin nhận tiền"
+          subtitle={`${missingPaymentInfo.name} chưa có ngân hàng và số tài khoản dùng để tạo QR.`}
+          onClose={() => setMissingPaymentInfo(null)}
+          maxWidth="sm:max-w-md"
+          footer={
+            <div className="flex flex-wrap justify-end gap-2">
+              <button type="button" onClick={() => setMissingPaymentInfo(null)} className={btnSecondary}>Đóng</button>
+              <button
+                type="button"
+                onClick={() => {
+                  const member = missingPaymentInfo.member;
+                  const initialValues = {
+                    fullName: missingPaymentInfo.name,
+                    phone: missingPaymentInfo.phone ?? undefined,
+                    email: missingPaymentInfo.email ?? undefined,
+                  };
+                  setMissingPaymentInfo(null);
+                  if (member) onEditCrew(member);
+                  else onAddCrew(initialValues);
+                }}
+                className={btnPrimary}
+              >
+                {missingPaymentInfo.member ? <Pencil size={15} /> : <Plus size={15} />}
+                {missingPaymentInfo.member ? "Sửa danh bạ AE" : "Thêm AE vào danh bạ"}
+              </button>
+            </div>
+          }
+        >
+          <p className="text-sm leading-relaxed text-stone-600">
+            Bạn có thể nhập thông tin ngân hàng trong Danh bạ AE. Nếu AE đã có tài khoản CrewSync, thông tin ngân hàng họ tự lưu sẽ được ưu tiên.
+          </p>
+        </Modal>
+      ) : null}
 
       {createFor ? (
         <EditJobModal

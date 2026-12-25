@@ -25,6 +25,15 @@ export interface CrewMember {
   main_role: string | null;
   main_roles: string[];
   notes: string | null;
+  bank_name: string | null;
+  bank_account_number: string | null;
+  bank_account_name: string | null;
+}
+
+export interface CrewPaymentInfo {
+  bank_name: string | null;
+  bank_account_number: string | null;
+  bank_account_name: string | null;
 }
 
 export type PriceCategory = "package" | "service" | "expense_norm";

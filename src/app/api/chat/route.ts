@@ -164,6 +164,9 @@ function parseCrewCache(input: unknown, userId: string): CrewMember[] | null {
       main_role: strField(r.main_role) || strField(r.role) || null,
       main_roles: Array.isArray(r.main_roles) ? r.main_roles.filter((role): role is string => typeof role === "string") : [],
       notes: null,
+      bank_name: null,
+      bank_account_number: null,
+      bank_account_name: null,
     });
   });
   return list;

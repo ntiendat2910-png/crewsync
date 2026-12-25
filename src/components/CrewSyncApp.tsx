@@ -133,7 +133,10 @@ function AppShell({ session }: { session: Session }) {
 
   const [editJob, setEditJob] = useState<{ jobId: string; fallback?: JobWithAssignments } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<JobWithAssignments | null>(null);
-  const [crewModal, setCrewModal] = useState<{ member: CrewMember | null } | null>(null);
+  const [crewModal, setCrewModal] = useState<{
+    member: CrewMember | null;
+    initialValues?: { fullName?: string; phone?: string; email?: string };
+  } | null>(null);
   const [profileSettingsOpen, setProfileSettingsOpen] = useState(false);
   const [reconcileTarget, setReconcileTarget] = useState<ReconcileTarget | null>(null);
   const [reconcileStamp, setReconcileStamp] = useState(0);
@@ -174,8 +177,8 @@ function AppShell({ session }: { session: Session }) {
     setCrewModal({ member });
   }, []);
 
-  const handleAddCrew = useCallback(() => {
-    setCrewModal({ member: null });
+  const handleAddCrew = useCallback((initialValues?: { fullName?: string; phone?: string; email?: string }) => {
+    setCrewModal({ member: null, initialValues });
   }, []);
 
   const handleAssignmentResponse = useCallback((response: AssignmentResponse) => {
@@ -302,6 +305,8 @@ function AppShell({ session }: { session: Session }) {
           >
             <JobsTab
               onEditJob={handleOpenJob}
+              onEditCrew={handleEditCrew}
+              onAddCrew={handleAddCrew}
               toast={toast}
               assignmentResponseUpdates={assignmentResponseUpdates}
               highlightJobId={notificationTarget?.tab === "jobs" ? notificationTarget.jobId : null}
@@ -434,6 +439,7 @@ function AppShell({ session }: { session: Session }) {
         <CrewModal
           key={crewModal.member?.id ?? "new"}
           member={crewModal.member}
+          initialValues={crewModal.initialValues}
           onClose={() => setCrewModal(null)}
           toast={toast}
         />

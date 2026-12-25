@@ -6,6 +6,7 @@ import {
   CalendarDays,
   Coins,
   Contact,
+  CreditCard,
   Filter,
   HandCoins,
   HardHat,
@@ -25,6 +26,7 @@ import { useCrewData } from "./CrewDataProvider";
 import {
   Avatar,
   Badge,
+  btnSecondary,
   btnSoft,
   EmptyState,
   JobStatusBadge,
@@ -32,12 +34,13 @@ import {
   PaymentBadge,
   Spinner,
   inputCls,
+  Modal,
 } from "./ui";
-import { deleteCrewMember, fetchCrewAccountLinks, fetchMutualBalance } from "@/lib/db";
+import { deleteCrewMember, fetchCrewAccountLinks, fetchCrewPaymentInfo, fetchMutualBalance } from "@/lib/db";
 import { getSupabase } from "@/lib/supabase";
 import { removeCrewMemberFromGoogleSheet } from "@/lib/googleSheetsClient";
 import CrewGoogleSheetPanel from "./CrewGoogleSheetPanel";
-import type { Assignment, CrewMember, JobWithAssignments, MutualBalance } from "@/lib/types";
+import type { Assignment, CrewMember, CrewPaymentInfo, JobWithAssignments, MutualBalance } from "@/lib/types";
 import {
   cn,
   errorMessage,
@@ -46,6 +49,8 @@ import {
   isCancelledStatus,
   normalizePhone,
 } from "@/lib/utils";
+import VietQRModal from "./VietQRModal";
+import { normalizeVietnamBankCode } from "@/lib/vietqr";
 
 export interface ReconcileTarget {
   crewId?: string;
@@ -57,7 +62,7 @@ interface ReconcileTabProps {
   target: ReconcileTarget | null;
   toast: (message: string, tone?: "ok" | "err") => void;
   onEditCrew: (member: CrewMember) => void;
-  onAddCrew: () => void;
+  onAddCrew: (initialValues?: { fullName?: string; phone?: string; email?: string }) => void;
 }
 
 function resolveInitialEmail(target: ReconcileTarget | null, crew: CrewMember[], jobs: JobWithAssignments[]): string {
@@ -85,11 +90,30 @@ function resolveInitialEmail(target: ReconcileTarget | null, crew: CrewMember[],
   return "";
 }
 
-function BalanceCard({ email, phone, name }: { email: string | null; phone: string | null; name: string }) {
+function BalanceCard({
+  email,
+  phone,
+  name,
+  crewMember,
+  toast,
+  onEditCrew,
+  onAddCrew,
+}: {
+  email: string | null;
+  phone: string | null;
+  name: string;
+  crewMember: CrewMember | null;
+  toast: (message: string, tone?: "ok" | "err") => void;
+  onEditCrew: (member: CrewMember) => void;
+  onAddCrew: (initialValues?: { fullName?: string; phone?: string; email?: string }) => void;
+}) {
   const [tick, setTick] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<MutualBalance | null>(null);
+  const [qrLoading, setQrLoading] = useState(false);
+  const [paymentQr, setPaymentQr] = useState<CrewPaymentInfo | null>(null);
+  const [missingPaymentInfo, setMissingPaymentInfo] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -117,8 +141,31 @@ function BalanceCard({ email, phone, name }: { email: string | null; phone: stri
   }, [email, phone, tick]);
 
   const net = data?.netBalance ?? 0;
+  const paymentAmount = Math.max(0, -net);
+
+  const openPaymentQr = async () => {
+    if (qrLoading) return;
+    if (!phone) {
+      setMissingPaymentInfo(true);
+      return;
+    }
+    setQrLoading(true);
+    try {
+      const paymentInfo = await fetchCrewPaymentInfo(getSupabase(), phone);
+      if (!paymentInfo.bank_name || !paymentInfo.bank_account_number || !normalizeVietnamBankCode(paymentInfo.bank_name)) {
+        setMissingPaymentInfo(true);
+        return;
+      }
+      setPaymentQr(paymentInfo);
+    } catch (e) {
+      toast(`Không tải được thông tin nhận tiền của AE: ${errorMessage(e)}`, "err");
+    } finally {
+      setQrLoading(false);
+    }
+  };
 
   return (
+    <>
     <section className="rounded-3xl bg-white p-4 shadow-sm ring-1 ring-stone-200 sm:p-5">
       <div className="flex items-center justify-between gap-2">
         <h3 className="flex min-w-0 items-center gap-1.5 text-sm font-bold text-stone-900">
@@ -184,9 +231,62 @@ function BalanceCard({ email, phone, name }: { email: string | null; phone: stri
                 : "Sau khi bù trừ, hai bên không nợ nhau."}{" "}
             Số liệu khớp theo SĐT chuẩn hóa trước, email chỉ là phương án dự phòng.
           </p>
+          {paymentAmount > 0 ? (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-sky-50 px-3 py-2.5 ring-1 ring-inset ring-sky-200">
+              <p className="text-sm font-semibold text-sky-900">
+                Bạn cần trả AE {formatMoney(paymentAmount)} sau khi bù trừ.
+              </p>
+              <button
+                type="button"
+                onClick={() => void openPaymentQr()}
+                disabled={qrLoading}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-sky-700 px-3 text-sm font-bold text-white transition hover:bg-sky-800 disabled:opacity-60"
+              >
+                {qrLoading ? <Spinner size={14} /> : <CreditCard size={15} />}
+                QR thanh toán
+              </button>
+            </div>
+          ) : null}
         </>
       )}
     </section>
+    {paymentQr ? (
+      <VietQRModal
+        paymentInfo={paymentQr}
+        amount={paymentAmount}
+        addInfo={`Doi soat ${name}`}
+        onClose={() => setPaymentQr(null)}
+      />
+    ) : null}
+    {missingPaymentInfo ? (
+      <Modal
+        title="AE chưa có thông tin nhận tiền"
+        subtitle={`${name} chưa có ngân hàng và số tài khoản dùng để tạo QR.`}
+        onClose={() => setMissingPaymentInfo(false)}
+        maxWidth="sm:max-w-md"
+        footer={
+          <div className="flex flex-wrap justify-end gap-2">
+            <button type="button" onClick={() => setMissingPaymentInfo(false)} className={btnSecondary}>Đóng</button>
+            <button
+              type="button"
+              onClick={() => {
+                setMissingPaymentInfo(false);
+                if (crewMember) onEditCrew(crewMember);
+                else onAddCrew({ fullName: name, phone: phone ?? undefined, email: email ?? undefined });
+              }}
+              className={btnSoft}
+            >
+              <Pencil size={14} /> {crewMember ? "Sửa danh bạ AE" : "Thêm AE vào danh bạ"}
+            </button>
+          </div>
+        }
+      >
+        <p className="text-sm leading-relaxed text-stone-600">
+          Bạn có thể bổ sung thông tin ngân hàng trong Danh bạ AE. Nếu AE đã có tài khoản CrewSync, thông tin ngân hàng họ tự lưu sẽ được ưu tiên.
+        </p>
+      </Modal>
+    ) : null}
+    </>
   );
 }
 
@@ -426,6 +526,10 @@ export default function ReconcileTab({ target, toast, onEditCrew, onAddCrew }: R
             email={cleanEmail || null}
             phone={matchedPhone}
             name={partnerName}
+            crewMember={matchedCrew}
+            toast={toast}
+            onEditCrew={onEditCrew}
+            onAddCrew={onAddCrew}
           />
 
           <section className="rounded-3xl bg-white shadow-sm ring-1 ring-stone-200">
@@ -495,7 +599,7 @@ export default function ReconcileTab({ target, toast, onEditCrew, onAddCrew }: R
           <h3 className="flex items-center gap-1.5 text-sm font-bold text-stone-900">
             <Contact size={17} className="text-orange-600" /> Danh bạ AE ({crew.length})
           </h3>
-          <button type="button" onClick={onAddCrew} className={cn(btnSoft, "h-9")}>
+          <button type="button" onClick={() => onAddCrew()} className={cn(btnSoft, "h-9")}>
             <UserPlus size={15} /> Thêm AE
           </button>
         </div>
@@ -506,7 +610,7 @@ export default function ReconcileTab({ target, toast, onEditCrew, onAddCrew }: R
             <p className="mx-auto mt-1 max-w-sm text-xs leading-relaxed text-stone-500">
               Thêm AE kèm số điện thoại để liên kết tài khoản, kiểm tra lịch và đối soát; email không bắt buộc.
             </p>
-            <button type="button" onClick={onAddCrew} className={cn(btnSoft, "mt-3 h-10")}>
+            <button type="button" onClick={() => onAddCrew()} className={cn(btnSoft, "mt-3 h-10")}>
               <Plus size={15} /> Thêm AE đầu tiên
             </button>
           </div>

@@ -8,6 +8,7 @@ import type {
   AvailabilityAccessStatus,
   AvailabilityResult,
   CrewMember,
+  CrewPaymentInfo,
   Job,
   JobPaymentStatus,
   JobWithAssignments,
@@ -79,6 +80,9 @@ function mapCrewRow(row: Record<string, unknown>): CrewMember {
         ? [asText(row.main_role) as string]
         : [],
     notes: asText(row.notes),
+    bank_name: asText(row.bank_name),
+    bank_account_number: asText(row.bank_account_number),
+    bank_account_name: asText(row.bank_account_name),
   };
 }
 
@@ -348,6 +352,24 @@ export async function fetchCrewAccountLinks(supabase: SupabaseClient): Promise<M
     if (crewId) links.set(crewId, row.linked === true);
   }
   return links;
+}
+
+export async function fetchCrewPaymentInfo(
+  supabase: SupabaseClient,
+  phone: string
+): Promise<CrewPaymentInfo> {
+  const normalizedPhone = normalizePhone(phone);
+  if (!normalizedPhone) throw new DbError("CREW_PAYMENT_PHONE", "Số điện thoại AE không hợp lệ.");
+  const { data, error } = await supabase.rpc("get_crew_payment_info", {
+    p_phone_normalized: normalizedPhone,
+  });
+  if (error) throw dbError("RPC_CREW_PAYMENT_INFO", "rpc get_crew_payment_info", error);
+  const row = firstRow(data);
+  return {
+    bank_name: asText(row.bank_name),
+    bank_account_number: asText(row.bank_account_number),
+    bank_account_name: asText(row.bank_account_name),
+  };
 }
 
 export async function fetchMutualBalance(
@@ -698,6 +720,9 @@ export interface CrewInput {
   main_role: string | null;
   main_roles: string[];
   notes: string | null;
+  bank_name: string | null;
+  bank_account_number: string | null;
+  bank_account_name: string | null;
 }
 
 export async function saveCrewMember(

@@ -9,18 +9,25 @@ import { pushCrewMemberToGoogleSheet, removeCrewMemberFromGoogleSheet } from "@/
 import { getSupabase } from "@/lib/supabase";
 import type { CrewMember } from "@/lib/types";
 import { cn, errorMessage, normalizePhone } from "@/lib/utils";
+import { VIETNAM_BANKS, normalizeVietnamBankCode } from "@/lib/vietqr";
 
 interface CrewModalProps {
   member: CrewMember | null;
+  initialValues?: { fullName?: string; phone?: string; email?: string };
   onClose: () => void;
   toast: (message: string, tone?: "ok" | "err") => void;
 }
 
-export default function CrewModal({ member, onClose, toast }: CrewModalProps) {
+export default function CrewModal({ member, initialValues, onClose, toast }: CrewModalProps) {
   const { userId, reload } = useCrewData();
-  const [fullName, setFullName] = useState(member?.full_name ?? "");
-  const [email, setEmail] = useState(member?.email ?? "");
-  const [phone, setPhone] = useState(member?.phone ?? "");
+  const [fullName, setFullName] = useState(member?.full_name ?? initialValues?.fullName ?? "");
+  const [email, setEmail] = useState(member?.email ?? initialValues?.email ?? "");
+  const [phone, setPhone] = useState(member?.phone ?? initialValues?.phone ?? "");
+  const [bankName, setBankName] = useState(
+    normalizeVietnamBankCode(member?.bank_name) ?? member?.bank_name ?? ""
+  );
+  const [bankAccountNumber, setBankAccountNumber] = useState(member?.bank_account_number ?? "");
+  const [bankAccountName, setBankAccountName] = useState(member?.bank_account_name ?? "");
   const [mainRoles, setMainRoles] = useState<string[]>(member?.main_roles?.length ? member.main_roles : member?.main_role ? [member.main_role] : []);
   const [roleOptions, setRoleOptions] = useState<string[]>([]);
   const [addingRole, setAddingRole] = useState(false);
@@ -108,6 +115,9 @@ export default function CrewModal({ member, onClose, toast }: CrewModalProps) {
           main_role: mainRoles[0] ?? null,
           main_roles: mainRoles,
           notes: notes.trim() || null,
+          bank_name: bankName.trim() || null,
+          bank_account_number: bankAccountNumber.trim() || null,
+          bank_account_name: bankAccountName.trim() || null,
         },
         member?.id
       );
@@ -121,6 +131,9 @@ export default function CrewModal({ member, onClose, toast }: CrewModalProps) {
         main_role: mainRoles[0] ?? null,
         main_roles: mainRoles,
         notes: notes.trim() || null,
+        bank_name: bankName.trim() || null,
+        bank_account_number: bankAccountNumber.trim() || null,
+        bank_account_name: bankAccountName.trim() || null,
       };
       const warnings: string[] = [];
       try {
@@ -325,6 +338,54 @@ export default function CrewModal({ member, onClose, toast }: CrewModalProps) {
           <p className="mt-1 text-[11px] leading-relaxed text-stone-500">
             Email không bắt buộc; có SĐT để liên kết job và kiểm tra trùng lịch.
           </p>
+        </div>
+
+        <div className="rounded-2xl border border-stone-200 bg-stone-50/70 p-3">
+          <p className="mb-2 flex items-center gap-1.5 text-xs font-bold text-stone-700">
+            Thông tin nhận tiền công <span className="font-normal text-stone-400">(không bắt buộc)</span>
+          </p>
+          <div className="grid gap-2.5 sm:grid-cols-2">
+            <div>
+              <label className={labelCls} htmlFor="cm-bank-name">Ngân hàng</label>
+              <select
+                id="cm-bank-name"
+                className={inputCls}
+                value={bankName}
+                onChange={(event) => setBankName(event.target.value)}
+              >
+                <option value="">Chọn ngân hàng</option>
+                {bankName && !VIETNAM_BANKS.some((bank) => bank.code === bankName) ? (
+                  <option value={bankName}>{bankName} (đang lưu)</option>
+                ) : null}
+                {VIETNAM_BANKS.map((bank) => (
+                  <option key={bank.code} value={bank.code}>{bank.code} · {bank.shortName}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className={labelCls} htmlFor="cm-bank-account-number">Số tài khoản</label>
+              <input
+                id="cm-bank-account-number"
+                inputMode="numeric"
+                autoComplete="off"
+                className={inputCls}
+                value={bankAccountNumber}
+                onChange={(event) => setBankAccountNumber(event.target.value)}
+                placeholder="Nhập số tài khoản"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className={labelCls} htmlFor="cm-bank-account-name">Tên chủ tài khoản</label>
+              <input
+                id="cm-bank-account-name"
+                autoComplete="off"
+                className={inputCls}
+                value={bankAccountName}
+                onChange={(event) => setBankAccountName(event.target.value)}
+                placeholder="Tên in trên tài khoản ngân hàng"
+              />
+            </div>
+          </div>
         </div>
 
         <div>
