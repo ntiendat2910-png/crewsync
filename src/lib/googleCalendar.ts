@@ -15,6 +15,7 @@ import {
   parseMoneyFromText,
   isNegotiatedPackage,
   normalizePhone,
+  normalizeVi,
 } from "./utils";
 
 export const GOOGLE_TIMEZONE = "Asia/Ho_Chi_Minh";
@@ -1505,6 +1506,10 @@ async function pushAssignmentToWorkerConnections(
   assignment: Assignment,
   ownerName: string
 ): Promise<void> {
+  if (assignment.response_status === "declined" || assignment.hidden_by_crew) {
+    await reconcileAssignmentLinks(admin, assignment.id, []);
+    return;
+  }
   if (!assignment.worker_email && !assignment.worker_phone) {
     // AE bị bỏ Gmail/đổi sang chưa có Gmail → gỡ lịch đã đẩy trước đó (nếu có).
     await reconcileAssignmentLinks(admin, assignment.id, []);
@@ -1646,6 +1651,65 @@ export async function removeAssignmentsFromGoogle(assignmentIds: string[]): Prom
   }
 }
 
+export async function removeDeclinedAssignmentFromGoogle(
+  assignmentId: string,
+  workerUserId: string,
+  jobTitle: string | null,
+  jobDate: string | null
+): Promise<void> {
+  await removeAssignmentsFromGoogle([assignmentId]);
+  if (!jobTitle || !jobDate || !isSupabaseAdminConfigured()) return;
+
+  const admin = getSupabaseAdmin();
+  const { data, error } = await admin
+    .from(JOB_TABLE)
+    .select("id,title")
+    .eq("owner_id", workerUserId)
+    .eq("source", "google_calendar")
+    .eq("job_date", jobDate);
+  if (error) {
+    console.error(`[CrewSync GoogleCalendar] DECLINED_SHADOW_LOOKUP_FAILED · assignment=${assignmentId} · ${error.message}`);
+    return;
+  }
+
+  const normalizeTitle = (value: string) =>
+    normalizeVi(value).replace(/\[[^\]]*\]/g, " ").replace(/\bdi phu\b/g, " ").replace(/\s+/g, " ").trim();
+  const targetTitle = normalizeTitle(jobTitle);
+  if (!targetTitle) return;
+
+  for (const candidate of (data ?? []) as Array<{ id: string; title: string | null }>) {
+    const title = candidate.title ?? "";
+    if (!/\bdi phu\b/.test(normalizeVi(title))) continue;
+    if (!normalizeTitle(title).includes(targetTitle)) continue;
+
+    const { data: assignmentRows, error: assignmentError } = await admin
+      .from("assignments")
+      .select("id")
+      .eq("job_id", candidate.id)
+      .limit(1);
+    if (assignmentError) {
+      console.error(
+        `[CrewSync GoogleCalendar] DECLINED_SHADOW_ASSIGNMENT_LOOKUP_FAILED · job=${candidate.id} · ${assignmentError.message}`
+      );
+      continue;
+    }
+    if ((assignmentRows ?? []).length > 0) continue;
+
+    await removeJobFromGoogle(candidate.id);
+    const { error: deleteError } = await admin
+      .from(JOB_TABLE)
+      .delete()
+      .eq("id", candidate.id)
+      .eq("owner_id", workerUserId)
+      .eq("source", "google_calendar");
+    if (deleteError) {
+      console.error(
+        `[CrewSync GoogleCalendar] DECLINED_SHADOW_DELETE_FAILED · job=${candidate.id} · ${deleteError.message}`
+      );
+    }
+  }
+}
+
 export async function removeJobFromGoogle(jobId: string, assignmentIds: string[] = []): Promise<void> {
   if (!isSupabaseAdminConfigured()) return;
   try {
@@ -1684,6 +1748,10 @@ export async function pushAssignedJobsForConnection(
     const assignments = ((aRes.data ?? []) as Record<string, unknown>[]).map(mapAssignmentRow);
     const ownerNameCache = new Map<string, string>();
     for (const assignment of assignments) {
+      if (assignment.response_status === "declined" || assignment.hidden_by_crew) {
+        await reconcileAssignmentLinks(admin, assignment.id, []);
+        continue;
+      }
       const jRes = await runAppQuery(admin, appDb, `DB_JOB_SELECT (assigned) job=${assignment.job_id}`, "admin", (client) =>
         client.from(JOB_TABLE).select("*").eq("id", assignment.job_id).limit(1)
       );
@@ -1893,6 +1961,103 @@ function parseGoogleEventPrice(ev: GoogleCalendarEvent): number | null {
   return descriptionPrice ? parseMoneyFromText(descriptionPrice) : null;
 }
 
+function parseStoredJobPrice(title: string | null, notes: string | null): number | null {
+  const titlePrice = parseMoneyFromText(title);
+  if (titlePrice != null) return titlePrice;
+  const noteText = notes ?? "";
+  const priceLine = noteText.match(/^[ \t]*giá[ \t]*[:：][ \t]*(.*?)[ \t]*$/imu)?.[1];
+  if (priceLine) {
+    const price = parseMoneyFromText(priceLine);
+    if (price != null) return price;
+  }
+  const legacyHint = noteText.match(
+    /^[ \t]*gợi ý tiền từ tiêu đề google lịch:[ \t]*(.*?)[ \t]*\(chưa chốt giá\)\.?[ \t]*$/imu
+  )?.[1];
+  if (legacyHint) {
+    const price = parseMoneyFromText(legacyHint);
+    if (price != null) return price;
+  }
+  return parseMoneyFromText(noteText);
+}
+
+function stripLegacyGooglePriceHint(notes: string | null): string | null {
+  if (!notes) return notes;
+  const lines = notes.split(/\r?\n/);
+  const filtered = lines.filter(
+    (line) => !/^[ \t]*gợi ý tiền từ tiêu đề google lịch:.*\(chưa chốt giá\)\.?[ \t]*$/iu.test(line)
+  );
+  if (filtered.length === lines.length) return notes;
+  const cleaned = filtered.join("\n").trim();
+  return cleaned || null;
+}
+
+export interface StoredPriceBackfillResult {
+  updated: number;
+  errors: string[];
+}
+
+/** Repairs zero-priced jobs already stored, including imports that no longer have a Calendar event link. */
+export async function backfillZeroPriceJobsFromText(
+  userId: string,
+  opts: SyncOptions = {}
+): Promise<StoredPriceBackfillResult> {
+  const result: StoredPriceBackfillResult = { updated: 0, errors: [] };
+  if (!isSupabaseAdminConfigured()) {
+    return { ...result, errors: ["Chưa cấu hình SUPABASE_SERVICE_ROLE_KEY."] };
+  }
+  const admin = getSupabaseAdmin();
+  const appDb = resolveAppDb(opts.token);
+  const pageSize = 500;
+  const candidates: Record<string, unknown>[] = [];
+
+  for (let offset = 0; ; offset += pageSize) {
+    const selectRes = await runAppQuery(admin, appDb, "DB_ZERO_PRICE_JOBS_SELECT", "app", (client) =>
+      client
+        .from(JOB_TABLE)
+        .select("id,title,notes,total_price")
+        .eq("owner_id", userId)
+        .or("total_price.is.null,total_price.eq.0")
+        .order("id", { ascending: true })
+        .range(offset, offset + pageSize - 1)
+    );
+    if (selectRes.error) {
+      result.errors.push(await recordDbError(admin, userId, "DB_ZERO_PRICE_JOBS_SELECT", selectRes.error));
+      return result;
+    }
+    const page = (selectRes.data ?? []) as Record<string, unknown>[];
+    candidates.push(...page);
+    if (page.length < pageSize) break;
+  }
+
+  for (const job of candidates) {
+    const id = asText(job.id);
+    if (!id || Number(job.total_price) > 0) continue;
+    const notes = typeof job.notes === "string" ? job.notes : null;
+    const price = parseStoredJobPrice(asText(job.title), notes);
+    if (price == null) continue;
+    const cleanedNotes = stripLegacyGooglePriceHint(notes);
+    const patch: Record<string, unknown> = { total_price: price };
+    if (cleanedNotes !== notes) patch.notes = cleanedNotes;
+
+    const updateRes = await runAppQuery(admin, appDb, `DB_ZERO_PRICE_JOB_UPDATE job=${id}`, "app", (client) =>
+      client
+        .from(JOB_TABLE)
+        .update(patch)
+        .eq("id", id)
+        .eq("owner_id", userId)
+        .or("total_price.is.null,total_price.eq.0")
+        .select("id")
+    );
+    if (updateRes.error) {
+      result.errors.push(await recordDbError(admin, userId, "DB_ZERO_PRICE_JOB_UPDATE", updateRes.error));
+      continue;
+    }
+    if (Array.isArray(updateRes.data) && updateRes.data.length > 0) result.updated += 1;
+  }
+
+  return result;
+}
+
 /** Insert job kéo từ Google Lịch — thử client người dùng trước, fallback service_role. Lỗi luôn được trả về. */
 async function insertGoogleSourcedJob(
   admin: SupabaseClient,
@@ -2007,7 +2172,7 @@ async function processPulledEvent(
         (client) =>
           client
             .from(JOB_TABLE)
-            .update({ total_price: importedPrice })
+            .update({ total_price: importedPrice, notes: stripLegacyGooglePriceHint(job.notes) })
             .eq("id", job.id)
             .eq("owner_id", userId)
             .or("total_price.is.null,total_price.eq.0")
@@ -2077,7 +2242,7 @@ async function processPulledEvent(
         (client) =>
           client
             .from(JOB_TABLE)
-            .update({ total_price: importedPrice })
+            .update({ total_price: importedPrice, notes: stripLegacyGooglePriceHint(job.notes) })
             .eq("id", job.id)
             .eq("owner_id", userId)
             .or("total_price.is.null,total_price.eq.0")

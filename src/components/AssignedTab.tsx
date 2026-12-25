@@ -115,7 +115,11 @@ export default function AssignedTab({ active, toast }: AssignedTabProps) {
           assignmentId: row.assignmentId ?? response?.assignment_id ?? null,
         };
       })
-      .filter((item) => item.response?.hidden_by_crew !== true);
+      .filter(
+        (item) =>
+          item.response?.hidden_by_crew !== true &&
+          item.response?.response_status !== "declined"
+      );
   }, [rows, responses]);
 
   const stats = useMemo(() => {

@@ -1,6 +1,11 @@
 import { authenticateRequest, jsonError } from "@/lib/server-auth";
 import { isSupabaseAdminConfigured } from "@/lib/supabaseAdmin";
-import { isGoogleCalendarConfigured, pullFromGoogle, runTwoWaySync } from "@/lib/googleCalendar";
+import {
+  backfillZeroPriceJobsFromText,
+  isGoogleCalendarConfigured,
+  pullFromGoogle,
+  runTwoWaySync,
+} from "@/lib/googleCalendar";
 import { errorMessage } from "@/lib/utils";
 
 export const maxDuration = 60;
@@ -25,10 +30,27 @@ export async function POST(request: Request) {
     const opts = { token: auth.auth.token, userId: auth.auth.userId, fullSync };
     if (mode === "pull") {
       const pull = await pullFromGoogle(auth.auth.userId, opts);
-      return Response.json({ ...pull, pushed_jobs: 0 });
+      const backfill = await backfillZeroPriceJobsFromText(auth.auth.userId, opts);
+      const errors = Array.from(new Set([...(pull.errors ?? []), ...backfill.errors]));
+      return Response.json({
+        ...pull,
+        updated: pull.updated + backfill.updated,
+        failed: (pull.failed ?? 0) + backfill.errors.length,
+        errors,
+        error: pull.error ?? backfill.errors[0],
+        pushed_jobs: 0,
+      });
     }
     const result = await runTwoWaySync(auth.auth.userId, opts);
-    return Response.json(result);
+    const backfill = await backfillZeroPriceJobsFromText(auth.auth.userId, opts);
+    const errors = Array.from(new Set([...(result.errors ?? []), ...backfill.errors]));
+    return Response.json({
+      ...result,
+      updated: result.updated + backfill.updated,
+      failed: (result.failed ?? 0) + backfill.errors.length,
+      errors,
+      error: result.error ?? backfill.errors[0],
+    });
   } catch (e) {
     console.error(`[CrewSync GoogleCalendar] SYNC · ${errorMessage(e)}`);
     return jsonError(500, "GOOGLE_SYNC_FAILED", `Đồng bộ Google Lịch thất bại: ${errorMessage(e)}`);

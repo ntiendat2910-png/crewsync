@@ -1,6 +1,7 @@
 import { after } from "next/server";
 import { authenticateRequest, jsonError } from "@/lib/server-auth";
 import { getSupabaseAdmin, isSupabaseAdminConfigured } from "@/lib/supabaseAdmin";
+import { removeDeclinedAssignmentFromGoogle } from "@/lib/googleCalendar";
 import { errorMessage, formatDateVN } from "@/lib/utils";
 
 export const maxDuration = 60;
@@ -151,12 +152,38 @@ export async function POST(request: Request): Promise<Response> {
     return jsonError(mapped.status, mapped.code, mapped.message);
   }
 
-  const row = firstRow(data);
+  let row = firstRow(data);
   if (!row) {
     return jsonError(404, "ASSIGNMENT_NOT_FOUND", "Không tìm thấy phân công này trong tài khoản của bạn.");
   }
 
+  let hideError: string | null = null;
+  if (response === "declined") {
+    const { data: hiddenRow, error: hideDbError } = await admin
+      .from("assignments")
+      .update({ hidden_by_crew: true })
+      .eq("id", assignmentId)
+      .eq("response_status", "declined")
+      .select("id")
+      .maybeSingle();
+    if (hideDbError || !hiddenRow) {
+      hideError = hideDbError?.message ?? "Không tìm thấy phân công đã từ chối để ẩn.";
+      console.error(`[CrewSync Response] AUTO_HIDE_FAILED · assignment=${assignmentId} · ${hideError}`);
+    } else {
+      row = { ...row, hidden_by_crew: true };
+    }
+  }
+
   after(async () => {
+    if (response === "declined") {
+      try {
+        await removeDeclinedAssignmentFromGoogle(assignmentId, authResult.auth.userId, row.job_title, row.job_date);
+      } catch (e) {
+        console.error(
+          `[CrewSync Response] GOOGLE_EVENT_REMOVE_FAILED · assignment=${assignmentId} · ${errorMessage(e)}`
+        );
+      }
+    }
     await notifyOwnerByEmail(row, admin);
   });
 
@@ -191,6 +218,14 @@ export async function POST(request: Request): Promise<Response> {
         `Đã lưu phản hồi ${statusLabel.toLowerCase()} nhưng không tạo được thông báo trong ứng dụng cho chủ job: ${notificationError.message}`
       );
     }
+  }
+
+  if (hideError) {
+    return jsonError(
+      500,
+      "ASSIGNMENT_HIDE_FAILED",
+      `Đã lưu phản hồi từ chối nhưng chưa ẩn được job khỏi tài khoản của bạn: ${hideError}`
+    );
   }
 
   return Response.json({
