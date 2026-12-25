@@ -1,5 +1,5 @@
 /* CrewSync service worker: app-shell cache, never caches API or third-party calls */
-const CACHE = 'jobsync-shell-v3';
+const CACHE = 'jobsync-shell-v4';
 const SHELL = ['/', '/manifest.json', '/logo.png'];
 
 self.addEventListener('install', (event) => {
