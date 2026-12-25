@@ -30,6 +30,7 @@ import {
   copyToClipboard,
   formatDateVN,
   formatMoney,
+  googleJobDetailsLabel,
   isCancelledStatus,
   isNegotiatedPackage,
   jobEndDate,
@@ -373,8 +374,8 @@ function CalendarEventModal({
         <div className="space-y-3.5">
           <div className="flex flex-wrap items-center gap-1.5">
             {job.status ? <JobStatusBadge status={job.status} /> : null}
-            {job.needs_details ? (
-              <Badge tone="amber" icon={AlertTriangle}>Từ Google Lịch — chờ bổ sung giá/AE</Badge>
+            {googleJobDetailsLabel(job) ? (
+              <Badge tone="amber" icon={AlertTriangle}>{googleJobDetailsLabel(job)}</Badge>
             ) : null}
             {job.package_code ? (
               isNegotiatedPackage(job.package_code) ? (

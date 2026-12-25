@@ -20,7 +20,7 @@ import { DbError } from "@/lib/errors";
 import { notifyGoogleCalendarPush } from "@/lib/googleCalendarClient";
 import { PAYMENT_UNPAID } from "@/lib/types";
 import type { ImportJobDraft, ImportParseMethod, ImportParseResponse } from "@/lib/import-types";
-import { cn, errorMessage, formatDateVN, formatMoney } from "@/lib/utils";
+import { cn, errorMessage, formatDateVN, formatMoney, parseMoneyFromText } from "@/lib/utils";
 
 interface ImportSheetModalProps {
   onClose: () => void;
@@ -41,6 +41,7 @@ const SAMPLE_PLACEHOLDER = `Ngày\tTên job\tĐịa điểm\tKhung giờ\tGói\t
 Hoặc dán các dòng copy trực tiếp từ Google Sheet (Ctrl+C / Cmd+C).`;
 
 async function saveDraft(supabase: SupabaseClient, ownerId: string, d: ImportJobDraft): Promise<string> {
+  const totalPrice = Number(d.total_price) > 0 ? Number(d.total_price) : parseMoneyFromText(d.title) ?? 0;
   const jobRow: Record<string, unknown> = {
     owner_id: ownerId,
     title: d.title || "Job import",
@@ -51,7 +52,7 @@ async function saveDraft(supabase: SupabaseClient, ownerId: string, d: ImportJob
     package_code: d.package_code,
     location: d.location || null,
     maps_url: d.maps_url,
-    total_price: d.total_price ?? 0,
+    total_price: totalPrice,
     deposit: d.deposit ?? 0,
     other_expenses: d.other_expenses ?? 0,
     notes: d.notes,

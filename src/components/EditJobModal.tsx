@@ -34,6 +34,7 @@ import {
   matchServicePrice,
   normalizePhone,
   normalizeVi,
+  parseMoneyFromText,
   PACKAGE_NEGOTIATED,
   todayVN,
 } from "@/lib/utils";
@@ -223,6 +224,7 @@ export default function EditJobModal({ job = null, initialDate, onClose, onSaved
   const newKeyRef = useRef(0);
   /** Mã khu vực do địa chỉ tự điền lần gần nhất — sửa tay khu vực thì không ghi đè nữa. */
   const autoAreaRef = useRef<string | null>(null);
+  const autoTitlePriceRef = useRef<number | null>(null);
   /** Giá trị "Chi phí khác" do gói tự điền lần gần nhất — để biết có nên trả về 0 khi chuyển sang THỎA THUẬN. */
   const autoOtherRef = useRef<string | null>(
     (() => {
@@ -261,6 +263,7 @@ export default function EditJobModal({ job = null, initialDate, onClose, onSaved
   }, [prices, crew]);
 
   const setField = (field: Exclude<keyof FormState, "payment_status">, value: string) => {
+    if (field === "total_price") autoTitlePriceRef.current = null;
     if (field === "location") {
       const derived = resolveAreaCode(value);
       const shouldAuto = !form.area_code.trim() || form.area_code === autoAreaRef.current;
@@ -281,6 +284,25 @@ export default function EditJobModal({ job = null, initialDate, onClose, onSaved
           : r
       ));
     }
+  };
+
+  const handleTitleChange = (value: string) => {
+    const currentPrice = parseMoney(form.total_price);
+    const previousAutoPrice = autoTitlePriceRef.current;
+    const canAutoFill = currentPrice === 0 || (previousAutoPrice !== null && currentPrice === previousAutoPrice);
+    if (!canAutoFill) {
+      autoTitlePriceRef.current = null;
+      setForm((prev) => ({ ...prev, title: value }));
+      return;
+    }
+
+    const extractedPrice = parseMoneyFromText(value);
+    autoTitlePriceRef.current = extractedPrice;
+    setForm((prev) => ({
+      ...prev,
+      title: value,
+      total_price: extractedPrice == null ? "" : String(extractedPrice),
+    }));
   };
 
   const updateRow = (key: string, patch: Partial<DraftRow>) => {
@@ -425,6 +447,7 @@ export default function EditJobModal({ job = null, initialDate, onClose, onSaved
 
   const fillFromPackage = (pkg: PriceItem, announce: boolean) => {
     const normOther = packageNormOther(pkg);
+    autoTitlePriceRef.current = null;
     autoOtherRef.current = String(normOther);
     setForm((prev) => ({
       ...prev,
@@ -473,6 +496,10 @@ export default function EditJobModal({ job = null, initialDate, onClose, onSaved
       setSaveError("Ngày kết thúc không được trước ngày bắt đầu.");
       return;
     }
+    const enteredTotalPrice = parseMoney(form.total_price);
+    const totalPrice = enteredTotalPrice > 0
+      ? enteredTotalPrice
+      : parseMoneyFromText(title) ?? enteredTotalPrice;
 
     const cleanRows = rows.filter((r) => r.worker_name.trim() || r.worker_email.trim() || r.worker_phone.trim());
     const missingPhone = cleanRows.find((r) => !normalizePhone(r.worker_phone));
@@ -507,7 +534,7 @@ export default function EditJobModal({ job = null, initialDate, onClose, onSaved
         package_code: selectedIsPackage ? form.package_code.trim() : PACKAGE_NEGOTIATED,
         location: form.location.trim() || null,
         maps_url: form.maps_url.trim() || null,
-        total_price: Math.max(0, parseMoney(form.total_price)),
+        total_price: Math.max(0, totalPrice),
         deposit: Math.max(0, parseMoney(form.deposit)),
         // Job THỎA THUẬN luôn giữ chi phí khác = 0, không tự áp định mức gói.
         other_expenses: selectedIsPackage ? Math.max(0, parseMoney(form.other_expenses)) : 0,
@@ -672,7 +699,7 @@ export default function EditJobModal({ job = null, initialDate, onClose, onSaved
                 id="ej-title"
                 className={inputCls}
                 value={form.title}
-                onChange={(e) => setField("title", e.target.value)}
+                onChange={(e) => handleTitleChange(e.target.value)}
                 placeholder="VD: Chụp cưới nhà thờ Tân Định"
               />
             </div>

@@ -18,6 +18,7 @@ import {
   matchServicePrice,
   normalizePhone,
   normalizeVi,
+  parseMoneyFromText,
   PACKAGE_NEGOTIATED,
   toISODate,
   toNumber,
@@ -745,6 +746,11 @@ async function toolCreateJob(args: Record<string, unknown>, ctx: ToolContext) {
   }
 
   let total_price = numOrNull(args.total_price);
+  const titlePrice = parseMoneyFromText(title);
+  if ((total_price == null || total_price <= 0) && titlePrice != null) {
+    total_price = titlePrice;
+    applied.total_price = titlePrice;
+  }
   let other_expenses = numOrNull(args.other_expenses);
   const deposit = numOrNull(args.deposit) ?? 0;
   if (pkg) {

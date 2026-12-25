@@ -35,6 +35,86 @@ export function toNumber(value: unknown): number {
   return 0;
 }
 
+function parseMoneyNumber(raw: string): number | null {
+  const compact = raw.replace(/\s/g, "");
+  if (!/^\d+(?:[.,]\d+)*$/.test(compact)) return null;
+  const separators = compact.match(/[.,]/g) ?? [];
+  const parts = compact.split(/[.,]/);
+  const isGrouped =
+    separators.length > 0 &&
+    parts[0].length <= 3 &&
+    parts.slice(1).every((part) => part.length === 3) &&
+    separators.every((separator) => separator === separators[0]);
+  const value = isGrouped
+    ? Number(parts.join(""))
+    : separators.length <= 1
+      ? Number(compact.replace(",", "."))
+      : Number.NaN;
+  return Number.isFinite(value) ? value : null;
+}
+
+/** Parse common Vietnamese VND shorthand without treating dates, times, or phone numbers as prices. */
+export function parseMoneyFromText(text: unknown): number | null {
+  if (text == null) return null;
+  const source = String(text);
+  const leftBoundary = String.raw`(?<![\p{L}\p{N}.,])`;
+  const rightBoundary = String.raw`(?![\p{L}\p{N}])`;
+  const groupedNumber = String.raw`\d{1,3}(?:(?:[.,]\d{3})+|(?:\s+\d{3})+)`;
+  const number = String.raw`(?:\d{1,3}(?:(?:[.,]\d{3})+|(?:\s+\d{3})+)|\d+(?:[.,]\d+)?)`;
+  const candidates: Array<{ index: number; length: number; amount: number }> = [];
+  const addCandidates = (
+    expression: RegExp,
+    getAmount: (match: RegExpExecArray) => number | null
+  ) => {
+    for (let match = expression.exec(source); match; match = expression.exec(source)) {
+      const amount = getAmount(match);
+      if (amount != null && Number.isFinite(amount) && amount > 0) {
+        candidates.push({ index: match.index, length: match[0].length, amount: Math.round(amount) });
+      }
+    }
+  };
+  const parseAmount = (raw: string, multiplier: number): number | null => {
+    const digits = raw.replace(/\D/g, "");
+    if (
+      (digits.length >= 6 && digits.startsWith("0")) ||
+      (digits.length === 11 && digits.startsWith("84"))
+    ) {
+      return null;
+    }
+    const value = parseMoneyNumber(raw);
+    return value == null ? null : value * multiplier;
+  };
+
+  addCandidates(
+    new RegExp(`${leftBoundary}(${number})\\s*(?:triệu|tr)(\\d{1,3})?${rightBoundary}`, "giu"),
+    (match) => {
+      const base = parseAmount(match[1], 1_000_000);
+      if (base == null) return null;
+      const suffix = match[2];
+      if (!suffix) return base;
+      return base + (Number(suffix) * 1_000_000) / 10 ** suffix.length;
+    }
+  );
+  addCandidates(
+    new RegExp(`${leftBoundary}(${number})\\s*(?:k|nghìn|ngàn)${rightBoundary}`, "giu"),
+    (match) => parseAmount(match[1], 1_000)
+  );
+  addCandidates(
+    new RegExp(`${leftBoundary}(${number})\\s*(?:vnd|vnđ|đồng|đ)${rightBoundary}`, "giu"),
+    (match) => parseAmount(match[1], 1)
+  );
+  addCandidates(
+    new RegExp(`${leftBoundary}(${groupedNumber})(?![\\p{L}\\p{N}.,])`, "giu"),
+    (match) => {
+      const amount = parseAmount(match[1], 1);
+      return amount != null && amount >= 100_000 ? amount : null;
+    }
+  );
+
+  candidates.sort((a, b) => a.index - b.index || b.length - a.length);
+  return candidates[0]?.amount ?? null;
+}
+
 /** Read the first defined key from a raw row (handles RPCs with slightly different column names). */
 export function pick(row: Record<string, unknown>, keys: string[]): unknown {
   for (const key of keys) {
@@ -122,6 +202,26 @@ export function jobEndDate(job: { job_date: string; end_date?: string | null }):
 export function isCancelledStatus(status: string | null | undefined): boolean {
   const n = normalizeVi(status);
   return n.includes("huy") || n.includes("cancel");
+}
+
+export function googleJobDetailsLabel(job: {
+  source?: string | null;
+  needs_details?: boolean;
+  notes?: string | null;
+  total_price?: number | null;
+  assignments?: readonly unknown[];
+}): string | null {
+  const importedFromGoogle =
+    job.source === "google_calendar" ||
+    job.needs_details === true ||
+    (job.notes ?? "").includes("Tạo tự động từ Google Lịch");
+  if (!importedFromGoogle) return null;
+
+  const missingPrice = !(Number(job.total_price) > 0);
+  const missingCrew = (job.assignments?.length ?? 0) === 0;
+  if (!missingPrice && !missingCrew) return null;
+  if (missingPrice && missingCrew) return "Từ Google Lịch — chờ bổ sung giá/AE";
+  return missingPrice ? "Từ Google Lịch — chờ bổ sung giá" : "Từ Google Lịch — chờ bổ sung AE";
 }
 
 export const PACKAGE_NEGOTIATED = "THỎA THUẬN";

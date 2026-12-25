@@ -12,6 +12,7 @@ import {
   errorMessage,
   formatDateVN,
   formatMoney,
+  parseMoneyFromText,
   isNegotiatedPackage,
   normalizePhone,
 } from "./utils";
@@ -1885,10 +1886,11 @@ function parseGoogleEventToJobFields(ev: GoogleCalendarEvent, existing?: Job | n
   };
 }
 
-function detectMoneyHint(title: string): string | null {
-  const m = /\(?\s*\d+(?:[.,]\d+)?\s*(?:tr(?:iệu|ieu)?|k|nghìn|ngan)\b[^)]*\)?/i.exec(title);
-  if (!m) return null;
-  return m[0].trim();
+function parseGoogleEventPrice(ev: GoogleCalendarEvent): number | null {
+  const titlePrice = parseMoneyFromText(ev.summary);
+  if (titlePrice != null) return titlePrice;
+  const descriptionPrice = ev.description?.match(/^[ \t]*giá[ \t]*[:：][ \t]*(.*?)[ \t]*$/imu)?.[1];
+  return descriptionPrice ? parseMoneyFromText(descriptionPrice) : null;
 }
 
 /** Insert job kéo từ Google Lịch — thử client người dùng trước, fallback service_role. Lỗi luôn được trả về. */
@@ -1960,11 +1962,11 @@ async function processPulledEvent(
   };
 
   if (link) {
-    if (etag && link.last_etag && etag === link.last_etag) {
-      summary.skipped += 1;
-      return;
-    }
     if (link.entity_type === "assignment") {
+      if (etag && link.last_etag && etag === link.last_etag) {
+        summary.skipped += 1;
+        return;
+      }
       // Sự kiện Job đi phụ trên lịch của AE: KHÔNG ghi đè job gốc của chủ job.
       if (eventCancelled) {
         await deleteLink(admin, link);
@@ -1991,6 +1993,40 @@ async function processPulledEvent(
       return;
     }
     const job = mapJobRow(jobRow);
+    if (!eventCancelled && etag && link.last_etag && etag === link.last_etag) {
+      const importedPrice = job.total_price > 0 ? null : parseGoogleEventPrice(ev);
+      if (importedPrice == null) {
+        summary.skipped += 1;
+        return;
+      }
+      const backfillRes = await runAppQuery(
+        admin,
+        appDb,
+        `DB_JOB_PRICE_BACKFILL (pull) job=${job.id}`,
+        "app",
+        (client) =>
+          client
+            .from(JOB_TABLE)
+            .update({ total_price: importedPrice })
+            .eq("id", job.id)
+            .eq("owner_id", userId)
+            .or("total_price.is.null,total_price.eq.0")
+            .select("id")
+      );
+      if (backfillRes.error) {
+        await fail("DB_JOB_PRICE_BACKFILL (pull)", backfillRes.error);
+        return;
+      }
+      if (!Array.isArray(backfillRes.data) || backfillRes.data.length === 0) {
+        summary.skipped += 1;
+        return;
+      }
+      summary.pulled += 1;
+      summary.updated += 1;
+      await updateLinkEtag(admin, link, etag);
+      linksByEvent.set(eventId, { ...link, last_etag: etag });
+      return;
+    }
     summary.pulled += 1;
     if (eventCancelled) {
       const cancelNote = "Google Lịch: sự kiện đã bị xóa — job được chuyển sang Đã hủy.";
@@ -2023,6 +2059,7 @@ async function processPulledEvent(
       location: parsed.location,
       area_code: parsed.area_code,
     };
+    const importedPrice = job.total_price > 0 ? null : parseGoogleEventPrice(ev);
     if ((parsed.location ?? "") !== (job.location ?? "")) patch.maps_url = null;
     const updRes = await runAppQuery(admin, appDb, `DB_JOB_UPDATE (pull) job=${job.id}`, "app", (client) =>
       client.from(JOB_TABLE).update(patch).eq("id", job.id).eq("owner_id", userId)
@@ -2030,6 +2067,25 @@ async function processPulledEvent(
     if (updRes.error) {
       await fail("DB_JOB_UPDATE (pull)", updRes.error);
       return;
+    }
+    if (importedPrice != null) {
+      const priceRes = await runAppQuery(
+        admin,
+        appDb,
+        `DB_JOB_PRICE_BACKFILL (pull) job=${job.id}`,
+        "app",
+        (client) =>
+          client
+            .from(JOB_TABLE)
+            .update({ total_price: importedPrice })
+            .eq("id", job.id)
+            .eq("owner_id", userId)
+            .or("total_price.is.null,total_price.eq.0")
+      );
+      if (priceRes.error) {
+        await fail("DB_JOB_PRICE_BACKFILL (pull)", priceRes.error);
+        return;
+      }
     }
     summary.updated += 1;
     await updateLinkEtag(admin, link, etag);
@@ -2100,11 +2156,10 @@ async function processPulledEvent(
     summary.skipped += 1;
     return;
   }
-  const hint = detectMoneyHint(title);
+  const importedPrice = parseGoogleEventPrice(ev);
   const noteLines: string[] = [];
   if (ev.description?.trim()) noteLines.push(ev.description.trim());
-  if (hint) noteLines.push(`Gợi ý tiền từ tiêu đề Google Lịch: ${hint} (chưa chốt giá).`);
-  noteLines.push("Tạo tự động từ Google Lịch — chờ bổ sung giá/AE.");
+  noteLines.push("Tạo tự động từ Google Lịch.");
 
   // Điền đủ mọi cột NOT NULL của bảng jobs (status KHÔNG được null).
   const insertPayload: Record<string, unknown> = {
@@ -2117,7 +2172,7 @@ async function processPulledEvent(
     package_code: PACKAGE_NEGOTIATED,
     location: parsed.location,
     maps_url: null,
-    total_price: 0,
+    total_price: importedPrice ?? 0,
     deposit: 0,
     other_expenses: 0,
     status: "Mới",

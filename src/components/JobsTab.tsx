@@ -46,6 +46,7 @@ import {
   errorMessage,
   formatDateVN,
   formatMoney,
+  googleJobDetailsLabel,
   isCancelledStatus,
   isNegotiatedPackage,
   jobEndDate,
@@ -148,8 +149,8 @@ function OwnerJobCard({
             <div className="flex flex-wrap items-center gap-1.5">
               <h3 className="text-base font-bold leading-snug text-stone-900 sm:text-lg">{job.title}</h3>
               {job.status ? <JobStatusBadge status={job.status} /> : null}
-              {job.needs_details ? (
-                <Badge tone="amber" icon={AlertTriangle}>Từ Google Lịch — chờ bổ sung giá/AE</Badge>
+              {googleJobDetailsLabel(job) ? (
+                <Badge tone="amber" icon={AlertTriangle}>{googleJobDetailsLabel(job)}</Badge>
               ) : null}
               {ongoing ? <Badge tone="orange">Hôm nay</Badge> : null}
             </div>
