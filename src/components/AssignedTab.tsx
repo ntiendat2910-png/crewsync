@@ -19,7 +19,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { useCrewData } from "./CrewDataProvider";
-import { Avatar, Badge, btnPrimary, btnSecondary, EmptyState, JobStatusBadge, ResponseBadge, Spinner } from "./ui";
+import { Avatar, Badge, btnPrimary, btnSecondary, EmptyState, ResponseBadge, Spinner } from "./ui";
 import { fetchMyAssignedJobs, fetchMyAssignmentResponses } from "@/lib/db";
 import { hideAssignmentFromCrew, respondToAssignment } from "@/lib/assignmentResponse";
 import { getSupabase } from "@/lib/supabase";
@@ -38,6 +38,7 @@ import {
 interface AssignedTabProps {
   active: boolean;
   toast: (message: string, tone?: "ok" | "err") => void;
+  onAssignmentResponse: (response: AssignmentResponse) => void;
 }
 
 function rangeLabel(row: AssignedJob): string {
@@ -48,7 +49,7 @@ function rangeLabel(row: AssignedJob): string {
   return formatDateVN(row.jobDate);
 }
 
-export default function AssignedTab({ active, toast }: AssignedTabProps) {
+export default function AssignedTab({ active, toast, onAssignmentResponse }: AssignedTabProps) {
   const { jobs } = useCrewData();
   const [rows, setRows] = useState<AssignedJob[]>([]);
   const [responses, setResponses] = useState<AssignmentResponse[]>([]);
@@ -165,6 +166,7 @@ export default function AssignedTab({ active, toast }: AssignedTabProps) {
     try {
       const result = await respondToAssignment(assignmentId, status, reason ?? null);
       upsertResponse(result);
+      onAssignmentResponse(result);
       setDecliningKey(null);
       setDeclineReason("");
       toast(
@@ -189,13 +191,15 @@ export default function AssignedTab({ active, toast }: AssignedTabProps) {
     setBusyKey(row.key);
     try {
       await hideAssignmentFromCrew(assignmentId);
-      upsertResponse({
+      const response: AssignmentResponse = {
         assignment_id: assignmentId,
         job_id: row.jobId,
         response_status: "declined",
         decline_reason: null,
         hidden_by_crew: true,
-      });
+      };
+      upsertResponse(response);
+      onAssignmentResponse(response);
       toast("Đã xóa khỏi danh sách của bạn. Chủ job vẫn giữ lịch sử.", "ok");
     } catch (e) {
       toast(`Không xóa được: ${errorMessage(e)}`, "err");
@@ -305,7 +309,6 @@ export default function AssignedTab({ active, toast }: AssignedTabProps) {
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <h3 className="text-base font-bold leading-snug text-stone-900 sm:text-lg">{row.title}</h3>
-                        {row.jobStatus ? <JobStatusBadge status={row.jobStatus} /> : null}
                         {ongoing ? <Badge tone="orange">Hôm nay</Badge> : null}
                         <ResponseBadge status={status} pendingLabel="Chờ xác nhận" />
                       </div>

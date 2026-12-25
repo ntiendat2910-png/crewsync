@@ -33,11 +33,24 @@ import GoogleCalendarModal from "./GoogleCalendarModal";
 import QuickGmailModal from "./QuickGmailModal";
 import SeedCard from "./SeedCard";
 import { Avatar, Badge, btnPrimary, btnSecondary, btnSoft, EmptyState, JobStatusBadge, ResponseBadge, Spinner } from "./ui";
-import { fetchMyAssignedJobs, updateAssignmentPayment, updateJobCommission, updateJobPaymentStatus } from "@/lib/db";
+import {
+  fetchMyAssignedJobs,
+  fetchMyAssignmentResponses,
+  updateAssignmentPayment,
+  updateJobCommission,
+  updateJobPaymentStatus,
+} from "@/lib/db";
 import { notifyGoogleCalendarPush } from "@/lib/googleCalendarClient";
 import { getSupabase } from "@/lib/supabase";
 import { JOB_PAYMENT_LABELS, JOB_PAYMENT_ORDER } from "@/lib/types";
-import type { AssignedJob, Assignment, CrewMember, JobPaymentStatus, JobWithAssignments } from "@/lib/types";
+import type {
+  Assignment,
+  AssignmentResponse,
+  CalendarAssignedJob,
+  CrewMember,
+  JobPaymentStatus,
+  JobWithAssignments,
+} from "@/lib/types";
 import {
   buildCleanScheduleText,
   buildMapsUrl,
@@ -61,6 +74,7 @@ type ViewMode = "calendar" | "list";
 interface JobsTabProps {
   onEditJob: (jobId: string) => void;
   toast: (message: string, tone?: "ok" | "err") => void;
+  assignmentResponseUpdates: AssignmentResponse[];
 }
 
 function dateRangeLabel(job: JobWithAssignments): string {
@@ -408,7 +422,7 @@ function OwnerJobCard({
   );
 }
 
-export default function JobsTab({ onEditJob, toast }: JobsTabProps) {
+export default function JobsTab({ onEditJob, toast, assignmentResponseUpdates }: JobsTabProps) {
   const { jobs, crew, profile, loading, error, reload } = useCrewData();
   const [view, setView] = useState<ViewMode>("calendar");
   const [filter, setFilter] = useState<Filter>("upcoming");
@@ -418,7 +432,7 @@ export default function JobsTab({ onEditJob, toast }: JobsTabProps) {
   const [importOpen, setImportOpen] = useState(false);
   const [createFor, setCreateFor] = useState<{ date: string } | null>(null);
   const [includeAssigned, setIncludeAssigned] = useState(true);
-  const [assignedRows, setAssignedRows] = useState<AssignedJob[]>([]);
+  const [assignedRows, setAssignedRows] = useState<CalendarAssignedJob[]>([]);
   const [loadingAssigned, setLoadingAssigned] = useState(false);
   const [assignedError, setAssignedError] = useState<string | null>(null);
   const [emailTargets, setEmailTargets] = useState<JobEmailTarget[]>([]);
@@ -438,12 +452,36 @@ export default function JobsTab({ onEditJob, toast }: JobsTabProps) {
       if (!alive) return;
       setLoadingAssigned(true);
       try {
-        const data = await fetchMyAssignedJobs(getSupabase());
+        const supabase = getSupabase();
+        const [data, responses] = await Promise.all([
+          fetchMyAssignedJobs(supabase),
+          fetchMyAssignmentResponses(supabase),
+        ]);
         if (!alive) return;
-        setAssignedRows(data);
+        const responseByAssignment = new Map(responses.map((response) => [response.assignment_id, response]));
+        const responsesByJob = new Map<string, AssignmentResponse[]>();
+        for (const response of responses) {
+          const jobResponses = responsesByJob.get(response.job_id) ?? [];
+          jobResponses.push(response);
+          responsesByJob.set(response.job_id, jobResponses);
+        }
+        setAssignedRows(data.map((row) => {
+          const response =
+            (row.assignmentId ? responseByAssignment.get(row.assignmentId) : undefined) ??
+            (responsesByJob.get(row.jobId)?.length === 1 ? responsesByJob.get(row.jobId)?.[0] : undefined);
+          return {
+            ...row,
+            responseStatus: response?.response_status ?? "pending",
+            hiddenByCrew: response?.hidden_by_crew ?? false,
+            declineReason: response?.decline_reason ?? null,
+          };
+        }));
         setAssignedError(null);
       } catch (e) {
-        if (alive) setAssignedError(errorMessage(e));
+        if (alive) {
+          setAssignedRows([]);
+          setAssignedError(errorMessage(e));
+        }
       } finally {
         if (alive) setLoadingAssigned(false);
       }
@@ -452,6 +490,23 @@ export default function JobsTab({ onEditJob, toast }: JobsTabProps) {
       alive = false;
     };
   }, [includeAssigned, jobs]);
+
+  const calendarAssignedRows = useMemo(() => {
+    const responseByAssignment = new Map(assignmentResponseUpdates.map((response) => [response.assignment_id, response]));
+    return assignedRows
+      .map((row) => {
+        const response = row.assignmentId ? responseByAssignment.get(row.assignmentId) : undefined;
+        return response
+          ? {
+              ...row,
+              responseStatus: response.response_status,
+              hiddenByCrew: response.hidden_by_crew,
+              declineReason: response.decline_reason,
+            }
+          : row;
+      })
+      .filter((row) => row.responseStatus === "accepted" && !row.hiddenByCrew);
+  }, [assignedRows, assignmentResponseUpdates]);
 
   const summary = useMemo(() => {
     let revenue = 0;
@@ -686,7 +741,7 @@ export default function JobsTab({ onEditJob, toast }: JobsTabProps) {
           {jobs.length === 0 && !error ? <SeedCard compact toast={toast} /> : null}
           <JobCalendar
             jobs={jobs}
-            assigned={assignedRows}
+            assigned={calendarAssignedRows}
             loadingAssigned={loadingAssigned}
             assignedError={assignedError}
             includeAssigned={includeAssigned}

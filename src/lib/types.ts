@@ -139,6 +139,12 @@ export interface AssignedJob {
   jobNotes: string | null;
 }
 
+export interface CalendarAssignedJob extends AssignedJob {
+  responseStatus: AssignmentResponseStatus;
+  hiddenByCrew: boolean;
+  declineReason: string | null;
+}
+
 /** Row from `get_my_assignment_responses()` — phản hồi của chính AE cho từng phân công. */
 export interface AssignmentResponse {
   assignment_id: string;

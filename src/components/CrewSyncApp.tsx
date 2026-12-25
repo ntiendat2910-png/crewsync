@@ -29,7 +29,7 @@ import SearchBar from "./SearchBar";
 import { Spinner } from "./ui";
 import { clearLocalChat } from "@/lib/chatStore";
 import { getSupabase } from "@/lib/supabase";
-import type { CrewMember, JobWithAssignments } from "@/lib/types";
+import type { AssignmentResponse, CrewMember, JobWithAssignments } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 type TabKey = "ai" | "jobs" | "assigned" | "reconcile";
@@ -126,6 +126,7 @@ function AppShell({ session }: { session: Session }) {
   const [profileSettingsOpen, setProfileSettingsOpen] = useState(false);
   const [reconcileTarget, setReconcileTarget] = useState<ReconcileTarget | null>(null);
   const [reconcileStamp, setReconcileStamp] = useState(0);
+  const [assignmentResponseUpdates, setAssignmentResponseUpdates] = useState<AssignmentResponse[]>([]);
 
   const openEditJob = useCallback((jobId: string, fallback?: JobWithAssignments) => {
     setEditJob({ jobId, fallback });
@@ -147,6 +148,13 @@ function AppShell({ session }: { session: Session }) {
 
   const handleAddCrew = useCallback(() => {
     setCrewModal({ member: null });
+  }, []);
+
+  const handleAssignmentResponse = useCallback((response: AssignmentResponse) => {
+    setAssignmentResponseUpdates((previous) => [
+      ...previous.filter((item) => item.assignment_id !== response.assignment_id),
+      response,
+    ]);
   }, []);
 
   const handleLogout = useCallback(() => {
@@ -243,7 +251,11 @@ function AppShell({ session }: { session: Session }) {
               tab === "jobs" ? "block" : "hidden"
             )}
           >
-            <JobsTab onEditJob={handleOpenJob} toast={toast} />
+            <JobsTab
+              onEditJob={handleOpenJob}
+              toast={toast}
+              assignmentResponseUpdates={assignmentResponseUpdates}
+            />
           </div>
 
           <div
@@ -252,7 +264,11 @@ function AppShell({ session }: { session: Session }) {
               tab === "assigned" ? "block" : "hidden"
             )}
           >
-            <AssignedTab active={tab === "assigned"} toast={toast} />
+            <AssignedTab
+              active={tab === "assigned"}
+              toast={toast}
+              onAssignmentResponse={handleAssignmentResponse}
+            />
           </div>
 
           <div

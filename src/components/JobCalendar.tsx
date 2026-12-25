@@ -21,8 +21,8 @@ import {
   Wallet,
   type LucideIcon,
 } from "lucide-react";
-import { Avatar, Badge, btnPrimary, btnSecondary, btnSoft, JobStatusBadge, Modal, PaymentBadge } from "./ui";
-import type { AssignedJob, CrewMember, JobWithAssignments } from "@/lib/types";
+import { Avatar, Badge, btnPrimary, btnSecondary, btnSoft, JobStatusBadge, Modal, PaymentBadge, ResponseBadge } from "./ui";
+import type { CalendarAssignedJob, CrewMember, JobWithAssignments } from "@/lib/types";
 import {
   buildCleanScheduleText,
   buildMapsUrl,
@@ -106,7 +106,7 @@ interface CalEvent {
   tone: CalTone;
   cancelled: boolean;
   job?: JobWithAssignments;
-  assigned?: AssignedJob;
+  assigned?: CalendarAssignedJob;
 }
 
 function areaTone(kind: CalEvent["kind"], areaCode: string | null | undefined, location: string | null | undefined): CalTone {
@@ -144,7 +144,7 @@ function buildMonthGrid(year: number, month: number) {
   };
 }
 
-function buildEvents(jobs: JobWithAssignments[], assigned: AssignedJob[], includeAssigned: boolean): CalEvent[] {
+function buildEvents(jobs: JobWithAssignments[], assigned: CalendarAssignedJob[], includeAssigned: boolean): CalEvent[] {
   const events: CalEvent[] = [];
   const ownerJobIds = new Set<string>();
 
@@ -171,6 +171,7 @@ function buildEvents(jobs: JobWithAssignments[], assigned: AssignedJob[], includ
 
   if (includeAssigned) {
     for (const row of assigned) {
+      if (row.responseStatus !== "accepted" || row.hiddenByCrew) continue;
       if (!row.jobDate) continue;
       if (ownerJobIds.has(row.jobId)) continue;
       events.push({
@@ -475,7 +476,7 @@ function CalendarEventModal({
           <Badge tone="violet" icon={Briefcase}>
             Job đi phụ của chủ job
           </Badge>
-          {row.jobStatus ? <JobStatusBadge status={row.jobStatus} /> : null}
+          <ResponseBadge status={row.responseStatus} />
           {row.role ? <Badge tone="sky">{row.role}</Badge> : null}
           {row.areaCode ? <Badge tone="stone">Khu vực {row.areaCode}</Badge> : null}
         </div>
@@ -534,7 +535,7 @@ function CalendarEventModal({
 
 interface JobCalendarProps {
   jobs: JobWithAssignments[];
-  assigned: AssignedJob[];
+  assigned: CalendarAssignedJob[];
   loadingAssigned: boolean;
   assignedError: string | null;
   includeAssigned: boolean;
