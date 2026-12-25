@@ -651,7 +651,7 @@ export async function listGoogleCalendars(accessToken: string): Promise<GoogleCa
   return out;
 }
 
-export async function createGoogleCalendar(accessToken: string, summary = "CrewSync Jobs"): Promise<GoogleCalendarListEntry> {
+export async function createGoogleCalendar(accessToken: string, summary = "JobSync Jobs"): Promise<GoogleCalendarListEntry> {
   const data = await googleJson<Record<string, unknown>>(accessToken, `${GOOGLE_CALENDAR_API}/calendars`, {
     method: "POST",
     body: JSON.stringify({ summary, timeZone: GOOGLE_TIMEZONE }),
@@ -774,7 +774,9 @@ export async function upsertConnectionFromOAuth(input: {
   if (!calendarId) {
     try {
       const calendars = await listGoogleCalendars(tokens.access_token);
-      const dedicated = calendars.find((c) => c.summary.trim().toLowerCase() === "crewsync jobs");
+      const dedicated = calendars.find((c) =>
+        ["crewsync jobs", "jobsync jobs"].includes(c.summary.trim().toLowerCase())
+      );
       if (dedicated) {
         hasDedicatedCalendar = true;
         calendarId = dedicated.id;
@@ -900,14 +902,14 @@ export async function applyCalendarSettings(
   let warning: string | undefined;
 
   if (input.action === "create_dedicated") {
-    const created = await createGoogleCalendar(token, "CrewSync Jobs");
+    const created = await createGoogleCalendar(token, "JobSync Jobs");
     calendarId = created.id;
     calendarName = created.summary;
     syncMode = "dedicated";
     prefixes = conn.sync_prefixes.length ? conn.sync_prefixes : DEFAULT_SYNC_PREFIXES;
   } else {
     const requestedId = (input.calendar_id ?? "").trim() || conn.calendar_id || "";
-    if (!requestedId) throw new Error("Hãy chọn một lịch Google hoặc tạo lịch riêng CrewSync Jobs.");
+    if (!requestedId) throw new Error("Hãy chọn một lịch Google hoặc tạo lịch riêng JobSync Jobs.");
     let meta: { id: string; summary: string } | null = null;
     try {
       meta = await getGoogleCalendarMeta(token, requestedId);
@@ -1141,7 +1143,7 @@ export function buildOwnerEventResource(job: Job): Record<string, unknown> {
 
   const maps = buildMapsUrl(job.location, job.maps_url);
   const lines = [
-    "Lịch từ CrewSync",
+    "Lịch từ JobSync",
     `Công việc: ${job.title}`,
     `Thời gian: ${formatDateRangeText(job)}`,
     job.location ? `Địa điểm: ${job.location}` : null,
@@ -1195,7 +1197,7 @@ export function buildAssignmentEventResource(
   const maps = buildMapsUrl(job.location, job.maps_url);
   const wage = assignment.total_wage;
   const lines = [
-    "Lịch làm việc từ CrewSync",
+    "Lịch làm việc từ JobSync",
     `Công việc: ${job.title}`,
     `Vai trò: ${assignment.role || "AE"}`,
     `Chủ job: ${ownerName}`,
@@ -1209,7 +1211,7 @@ export function buildAssignmentEventResource(
   ].filter(Boolean);
 
   return {
-    summary: `${prefix} [Đi phụ] ${job.title}`.trim(),
+    summary: `${prefix} [Được book] ${job.title}`.trim(),
     description: lines.join("\n"),
     location: job.location || "",
     start,
@@ -1782,7 +1784,7 @@ export async function pushAssignedJobsForConnection(
         await clearConnectionError(admin, conn.user_id);
       } else if (res.error) {
         result.ok = false;
-        result.errors.push(`Đẩy Job đi phụ lên Google Lịch thất bại: ${res.error}`);
+        result.errors.push(`Đồng bộ việc được book sang Google Lịch thất bại: ${res.error}`);
       }
     }
     return result;
@@ -2132,7 +2134,7 @@ async function processPulledEvent(
         summary.skipped += 1;
         return;
       }
-      // Sự kiện Job đi phụ trên lịch của AE: KHÔNG ghi đè job gốc của chủ job.
+      // Sự kiện được book trên lịch của AE: KHÔNG ghi đè job gốc của chủ job.
       if (eventCancelled) {
         await deleteLink(admin, link);
         linksByEvent.delete(eventId);

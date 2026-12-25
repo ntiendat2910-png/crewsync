@@ -1,6 +1,6 @@
 {
-  "name": "CrewSync — Quản lý job quay chụp & ekip AE",
-  "short_name": "CrewSync",
+  "name": "JobSync — Quản lý lịch việc & ekip",
+  "short_name": "JobSync",
   "description": "Quản lý lịch quay chụp, công việc AE, định vị Google Maps và trợ lý AI Gemini.",
   "lang": "vi",
   "dir": "ltr",
@@ -8,27 +8,15 @@
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait-primary",
-  "background_color": "#f7f5f1",
-  "theme_color": "#ea580c",
+  "background_color": "#18191A",
+  "theme_color": "#18191A",
   "categories": ["business", "productivity"],
   "icons": [
     {
-      "src": "/icons/icon-192.png",
-      "sizes": "192x192",
+      "src": "/logo.png",
+      "sizes": "any",
       "type": "image/png",
       "purpose": "any"
-    },
-    {
-      "src": "/icons/icon-512.png",
-      "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "any"
-    },
-    {
-      "src": "/icons/icon-maskable-512.png",
-      "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "maskable"
     }
   ]
 }

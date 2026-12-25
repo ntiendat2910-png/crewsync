@@ -76,7 +76,7 @@ async function notifyOwnerByEmail(row: ResponseRow, admin: ReturnType<typeof get
   const worker = row.worker_name?.trim() || "AE";
   const jobTitle = row.job_title?.trim() || "(job)";
   const dateLine = row.job_date ? formatDateVN(String(row.job_date).slice(0, 10)) : "";
-  const subject = `[CrewSync] ${worker} ${accepted ? "đã nhận job" : "đã từ chối job"}: ${jobTitle}`;
+  const subject = `[JobSync] ${worker} ${accepted ? "đã nhận việc" : "đã từ chối việc"}: ${jobTitle}`;
   const lines = [
     `Chào ${row.owner_name?.trim() || "Chủ job"},`,
     "",
@@ -85,7 +85,7 @@ async function notifyOwnerByEmail(row: ResponseRow, admin: ReturnType<typeof get
   if (!accepted && row.decline_reason?.trim()) {
     lines.push("", `Lý do: ${row.decline_reason.trim()}`);
   }
-  lines.push("", "Bạn xem chi tiết trong mục “Job của tôi” của CrewSync.", "", "— CrewSync");
+  lines.push("", "Bạn xem chi tiết trong mục “Job của tôi” của JobSync.", "", "— JobSync");
 
   try {
     const nodemailer = (await import("nodemailer")).default;

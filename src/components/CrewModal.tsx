@@ -83,7 +83,7 @@ export default function CrewModal({ member, initialValues, onClose, toast }: Cre
           if (profile.working_area) setWorkingArea(profile.working_area);
         })
         .catch((error) => {
-          if (alive) setError(`Không kiểm tra được liên kết CrewSync: ${errorMessage(error)}`);
+          if (alive) setError(`Không kiểm tra được liên kết tài khoản JobSync: ${errorMessage(error)}`);
         });
     }, 350);
     return () => {
@@ -232,10 +232,10 @@ export default function CrewModal({ member, initialValues, onClose, toast }: Cre
       try {
         await reload();
       } catch (reloadError) {
-        warnings.push(`Chưa tải lại được danh bạ CrewSync: ${errorMessage(reloadError)}`);
+        warnings.push(`Chưa tải lại được danh bạ: ${errorMessage(reloadError)}`);
       }
       toast(
-        `${member ? `Đã cập nhật ${name}` : `Đã thêm ${savedMember.full_name} vào danh bạ AE`}${savedMember.linked_profile ? " và đồng bộ hồ sơ CrewSync" : ""}.${warnings.length ? ` ${warnings.join(" ")}` : ""}`,
+        `${member ? `Đã cập nhật ${name}` : `Đã thêm ${savedMember.full_name} vào danh bạ Ekip`}${savedMember.linked_profile ? " và đồng bộ hồ sơ JobSync" : ""}.${warnings.length ? ` ${warnings.join(" ")}` : ""}`,
         warnings.length ? "err" : "ok"
       );
       onClose();
@@ -254,7 +254,7 @@ export default function CrewModal({ member, initialValues, onClose, toast }: Cre
       const latest = await fetchLinkedProfileByPhone(getSupabase(), normalizedPhone);
       if (!latest) {
         setLinkedProfile(null);
-        setError("Không tìm thấy tài khoản CrewSync được phép liên kết với SĐT này.");
+        setError("Không tìm thấy tài khoản JobSync được phép liên kết với số điện thoại này.");
         return;
       }
       setLinkedProfile(latest);
@@ -286,9 +286,9 @@ export default function CrewModal({ member, initialValues, onClose, toast }: Cre
         await saveCrewMember(getSupabase(), userId, input, member.id);
         await reload();
       }
-      toast("Đã cập nhật vai trò, khu vực và thông tin ngân hàng từ tài khoản CrewSync.", "ok");
+      toast("Đã cập nhật vai trò, khu vực và thông tin ngân hàng từ tài khoản JobSync.", "ok");
     } catch (error) {
-      setError(`Không đồng bộ được hồ sơ CrewSync: ${errorMessage(error)}`);
+      setError(`Không đồng bộ được hồ sơ JobSync: ${errorMessage(error)}`);
     } finally {
       setSyncingProfile(false);
     }
@@ -309,7 +309,7 @@ export default function CrewModal({ member, initialValues, onClose, toast }: Cre
       try {
         await reload();
       } catch (reloadError) {
-        warnings.push(`Chưa tải lại được danh bạ CrewSync: ${errorMessage(reloadError)}`);
+        warnings.push(`Chưa tải lại được danh bạ: ${errorMessage(reloadError)}`);
       }
       toast(
         `Đã xóa ${member.full_name} khỏi danh bạ AE.${warnings.length ? ` ${warnings.join(" ")}` : ""}`,
@@ -369,7 +369,7 @@ export default function CrewModal({ member, initialValues, onClose, toast }: Cre
             <div className="mt-1.5">
               {currentLinkedProfile ? (
                 <span className="inline-flex flex-wrap items-center gap-2">
-                  <Badge tone="emerald">Đã liên kết ID SĐT • CrewSync</Badge>
+                  <Badge tone="emerald">Đã liên kết số điện thoại • JobSync</Badge>
                   {member ? (
                     <button
                       type="button"
@@ -383,9 +383,9 @@ export default function CrewModal({ member, initialValues, onClose, toast }: Cre
                   ) : null}
                 </span>
               ) : member ? (
-                <p className="text-[11px] text-stone-500">Chưa tìm thấy tài khoản CrewSync được phép liên kết với SĐT này.</p>
+                <p className="text-[11px] text-stone-500">Chưa tìm thấy tài khoản JobSync được phép liên kết với số điện thoại này.</p>
               ) : (
-                <p className="text-[11px] text-stone-500">Sau khi lưu vào Danh bạ, CrewSync sẽ kiểm tra liên kết ID SĐT để đồng bộ hồ sơ an toàn.</p>
+                <p className="text-[11px] text-stone-500">Sau khi lưu vào Danh bạ, JobSync sẽ kiểm tra liên kết theo số điện thoại để đồng bộ hồ sơ an toàn.</p>
               )}
             </div>
           ) : null}
@@ -515,7 +515,7 @@ export default function CrewModal({ member, initialValues, onClose, toast }: Cre
           <p className="mb-2 flex items-center gap-1.5 text-xs font-bold text-stone-700">
             Thông tin nhận tiền công <span className="font-normal text-stone-400">(không bắt buộc)</span>
           </p>
-          {currentLinkedProfile ? <Badge tone="emerald">Đã liên kết ID SĐT • CrewSync</Badge> : null}
+          {currentLinkedProfile ? <Badge tone="emerald">Đã liên kết số điện thoại • JobSync</Badge> : null}
           {currentLinkedProfile && !linkedBankReady ? (
             <p className="mb-2 mt-2 text-xs leading-relaxed text-stone-600">
               Tài khoản đã liên kết nhưng chưa có STK; bạn có thể lưu thông tin dự phòng trong Danh bạ AE.
@@ -530,7 +530,7 @@ export default function CrewModal({ member, initialValues, onClose, toast }: Cre
             onAccountNumberChange={setBankAccountNumber}
             onAccountNameChange={setBankAccountName}
             readOnly={linkedBankReady}
-            syncNotice={linkedBankReady ? "Đang đồng bộ tự động từ tài khoản CrewSync — bạn không cần nhập tay." : undefined}
+            syncNotice={linkedBankReady ? "Đang đồng bộ tự động từ tài khoản JobSync — bạn không cần nhập tay." : undefined}
           />
         </div>
 

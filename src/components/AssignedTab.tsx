@@ -251,7 +251,7 @@ export default function AssignedTab({
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 className="text-xl font-extrabold tracking-tight text-stone-900">Job đi phụ</h2>
+          <h2 className="text-xl font-extrabold tracking-tight text-stone-900">Được book</h2>
           <p className="mt-0.5 text-sm text-stone-500">
             Những job được phân công cho tài khoản của bạn bằng số điện thoại hoặc email.
           </p>
@@ -261,7 +261,7 @@ export default function AssignedTab({
           onClick={() => setTick((t) => t + 1)}
           disabled={loading}
           className={cn(btnSecondary, "h-10 px-3.5")}
-          title="Tải lại danh sách job đi phụ"
+          title="Tải lại danh sách được book"
         >
           <RefreshCw size={15} className={loading ? "animate-spin" : ""} /> Làm mới
         </button>
@@ -290,7 +290,7 @@ export default function AssignedTab({
             <p className="mt-1.5 text-xl font-extrabold tabular-nums text-emerald-700">{formatMoney(stats.paid)}</p>
           </div>
           <div className="rounded-2xl bg-white p-3.5 shadow-sm ring-1 ring-stone-200 sm:p-4">
-            <p className="text-xs font-semibold text-stone-500">Chưa thanh toán</p>
+            <p className="text-xs font-semibold text-stone-500">Chưa chuyển công</p>
             <p className={cn("mt-1.5 text-xl font-extrabold tabular-nums", stats.unpaid > 0 ? "text-amber-700" : "text-stone-900")}>
               {formatMoney(stats.unpaid)}
             </p>
@@ -302,7 +302,7 @@ export default function AssignedTab({
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-rose-50 px-4 py-3 text-sm text-rose-800 ring-1 ring-inset ring-rose-200">
           <span className="inline-flex items-start gap-2">
             <AlertTriangle size={17} className="mt-0.5 shrink-0 text-rose-600" />
-            Không tải được job đi phụ: {error}
+            Không tải được danh sách được book: {error}
           </span>
           <button type="button" onClick={() => setTick((t) => t + 1)} className={cn(btnSecondary, "h-9")}>
             Thử lại
@@ -319,8 +319,8 @@ export default function AssignedTab({
           <EmptyState
             icon={Briefcase}
             tone="sky"
-            title="Chưa có job đi phụ nào"
-            description="Job được phân công cho số điện thoại hoặc email gắn với tài khoản của bạn sẽ xuất hiện tại đây."
+            title="Chưa có việc được book"
+            description="Việc được phân công theo số điện thoại hoặc email của bạn sẽ xuất hiện tại đây."
           />
         )
       ) : (

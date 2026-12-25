@@ -103,7 +103,7 @@ export default function BankAccountEditor({
       <div
         role="img"
         aria-label="Mã QR VietQR nhận tiền công"
-        className="h-40 w-40 shrink-0 rounded-lg bg-contain bg-center bg-no-repeat ring-1 ring-stone-200"
+        className="vietqr-frame h-40 w-40 shrink-0 rounded-xl bg-contain bg-center bg-no-repeat p-2 ring-1 ring-stone-200"
         style={{ backgroundImage: `url("${qrUrl}")` }}
       />
       <div className="min-w-0 flex-1 text-center sm:text-left">

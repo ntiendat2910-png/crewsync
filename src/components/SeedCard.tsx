@@ -49,7 +49,7 @@ export default function SeedCard({ compact = false, toast }: SeedCardProps) {
   }
 
   return (
-    <div className="rounded-3xl border border-dashed border-orange-300 bg-gradient-to-br from-orange-50/80 via-white to-amber-50/70 px-5 py-9 text-center">
+    <div className="rounded-3xl border border-dashed border-stone-300 bg-stone-50 px-5 py-9 text-center">
       <span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-orange-100 text-orange-700 ring-1 ring-inset ring-orange-200">
         <Database size={26} />
       </span>

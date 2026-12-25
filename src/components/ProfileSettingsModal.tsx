@@ -28,7 +28,7 @@ const VISIBILITY_OPTIONS: Array<{ value: ScheduleVisibility; label: string; desc
   },
   {
     value: "everyone",
-    label: "Mọi tài khoản CrewSync biết SĐT",
+    label: "Mọi tài khoản JobSync biết số điện thoại",
     description: "Cho phép tài khoản khớp số điện thoại kiểm tra trạng thái rảnh/bận.",
   },
   {

@@ -78,7 +78,7 @@ export default function VietQRModal({
       }
     >
       <div className="space-y-4">
-        <div className="mx-auto w-fit rounded-2xl bg-white p-2 shadow-sm ring-1 ring-stone-200">
+        <div className="vietqr-frame mx-auto w-fit rounded-xl bg-white p-3 shadow-sm ring-1 ring-stone-200">
           {imageUrl ? (
             <div
               role="img"

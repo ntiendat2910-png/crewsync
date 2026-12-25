@@ -63,6 +63,16 @@ export interface ReconcileTarget {
   crewId?: string;
   email?: string;
   jobId?: string;
+  section?: "balance" | "crew" | "tools";
+}
+
+function scrollToReconcileSection(section: NonNullable<ReconcileTarget["section"]>) {
+  const sectionId = {
+    balance: "reconcile-balance",
+    crew: "reconcile-crew",
+    tools: "reconcile-tools",
+  }[section];
+  document.getElementById(sectionId)?.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 interface ReconcileTabProps {
@@ -289,7 +299,7 @@ function BalanceCard({
         }
       >
         <p className="text-sm leading-relaxed text-stone-600">
-          Bạn có thể bổ sung thông tin ngân hàng trong Danh bạ AE. Nếu AE đã có tài khoản CrewSync, thông tin ngân hàng họ tự lưu sẽ được ưu tiên.
+          Bạn có thể bổ sung thông tin ngân hàng trong Danh bạ Ekip. Nếu AE đã có tài khoản JobSync, thông tin ngân hàng họ tự lưu sẽ được ưu tiên.
         </p>
       </Modal>
     ) : null}
@@ -307,6 +317,13 @@ export default function ReconcileTab({ target, toast, onEditCrew, onAddCrew }: R
   const [accountLinksError, setAccountLinksError] = useState<string | null>(null);
   const [linkedProfiles, setLinkedProfiles] = useState<Map<string, LinkedProfileInfo>>(new Map());
   const [linkedProfilesError, setLinkedProfilesError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const section = target?.section;
+    if (!section) return;
+    const timer = window.setTimeout(() => scrollToReconcileSection(section), 120);
+    return () => window.clearTimeout(timer);
+  }, [target?.section]);
 
   useEffect(() => {
     let alive = true;
@@ -438,7 +455,7 @@ export default function ReconcileTab({ target, toast, onEditCrew, onAddCrew }: R
       try {
         await reload();
       } catch (e) {
-        warnings.push(`Chưa tải lại được danh bạ CrewSync: ${errorMessage(e)}`);
+        warnings.push(`Chưa tải lại được danh bạ: ${errorMessage(e)}`);
       }
       toast(
         `Đã xóa ${member.full_name} khỏi danh bạ AE.${warnings.length ? ` ${warnings.join(" ")}` : ""}`,
@@ -456,11 +473,27 @@ export default function ReconcileTab({ target, toast, onEditCrew, onAddCrew }: R
   return (
     <div className="space-y-4">
       <div>
-        <h2 className="text-xl font-extrabold tracking-tight text-stone-900">Tra cứu &amp; Đối soát</h2>
-        <p className="mt-0.5 text-sm text-stone-500">Công nợ hai chiều với từng AE, danh bạ nhân sự và bảng giá gói.</p>
+        <h2 className="text-xl font-extrabold tracking-tight text-stone-900">Nhân sự</h2>
+        <p className="mt-0.5 text-sm text-stone-500">Danh bạ ekip, công nợ và các tiện ích quản lý.</p>
       </div>
+      <nav aria-label="Mục nhân sự" className="sticky top-0 z-10 flex gap-1 overflow-x-auto rounded-xl bg-stone-100 p-1">
+        {([
+          ["balance", "Đối soát công nợ"],
+          ["crew", "Danh bạ Ekip"],
+          ["tools", "Google Sheets & Bảng giá"],
+        ] as const).map(([section, label]) => (
+          <button
+            key={section}
+            type="button"
+            onClick={() => scrollToReconcileSection(section)}
+            className="shrink-0 rounded-lg px-3 py-2 text-xs font-bold text-stone-600 transition hover:bg-white hover:text-stone-900"
+          >
+            {label}
+          </button>
+        ))}
+      </nav>
 
-      <section className="rounded-3xl bg-white p-4 shadow-sm ring-1 ring-stone-200 sm:p-5">
+      <section id="reconcile-balance" className="scroll-mt-16 rounded-3xl bg-white p-4 shadow-sm ring-1 ring-stone-200 sm:p-5">
         <label className={labelCls} htmlFor="rc-ae">
           <span className="inline-flex items-center gap-1.5">
             <Scale size={16} className="text-orange-600" /> Chọn AE cần đối soát
@@ -511,7 +544,7 @@ export default function ReconcileTab({ target, toast, onEditCrew, onAddCrew }: R
             {selectedLinkedProfile?.working_area ?? matchedCrew.working_area ? (
               <Badge tone="stone">{selectedLinkedProfile?.working_area ?? matchedCrew.working_area}</Badge>
             ) : null}
-            {selectedLinkedProfile ? <Badge tone="emerald">Đã liên kết ID SĐT • CrewSync</Badge> : null}
+            {selectedLinkedProfile ? <Badge tone="emerald">Đã liên kết số điện thoại • JobSync</Badge> : null}
             <button
               type="button"
               onClick={() => onEditCrew(selectedCrewForEdit ?? matchedCrew)}
@@ -524,7 +557,7 @@ export default function ReconcileTab({ target, toast, onEditCrew, onAddCrew }: R
         {selectedLinkedProfile ? (
           <div className="mt-3 space-y-2 rounded-2xl bg-emerald-50/50 p-3 ring-1 ring-inset ring-emerald-100">
             <p className="text-xs font-bold text-emerald-800">
-              Hồ sơ mới nhất từ tài khoản CrewSync
+              Hồ sơ mới nhất từ tài khoản JobSync
               {selectedLinkedProfile.updated_at ? ` · cập nhật ${new Date(selectedLinkedProfile.updated_at).toLocaleString("vi-VN")}` : ""}
             </p>
             {selectedLinkedProfile.bank_name && selectedLinkedProfile.bank_account_number ? (
@@ -537,7 +570,7 @@ export default function ReconcileTab({ target, toast, onEditCrew, onAddCrew }: R
                 onAccountNumberChange={() => {}}
                 onAccountNameChange={() => {}}
                 readOnly
-                syncNotice="Đang đồng bộ tự động từ tài khoản CrewSync — bạn không cần nhập tay."
+                syncNotice="Đang đồng bộ tự động từ tài khoản JobSync — bạn không cần nhập tay."
               />
             ) : (
               <p className="text-xs text-stone-600">AE chưa điền thông tin ngân hàng trong Cài đặt tài khoản.</p>
@@ -674,11 +707,11 @@ export default function ReconcileTab({ target, toast, onEditCrew, onAddCrew }: R
           icon={Scale}
           tone="orange"
           title="Chọn một AE để đối soát"
-          description="Bạn sẽ thấy tổng job, tổng công, đã trả, chưa trả và công nợ 2 chiều (bạn nợ AE bao nhiêu — AE nợ bạn bao nhiêu) qua hàm get_mutual_balance()."
+          description="Xem tổng công, số đã chuyển và số còn lại giữa bạn với từng AE."
         />
       )}
 
-      <section className="rounded-3xl bg-white p-4 shadow-sm ring-1 ring-stone-200 sm:p-5">
+      <section id="reconcile-crew" className="scroll-mt-16 rounded-3xl bg-white p-4 shadow-sm ring-1 ring-stone-200 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="flex items-center gap-1.5 text-sm font-bold text-stone-900">
             <Contact size={17} className="text-orange-600" /> Danh bạ AE ({crew.length})
@@ -730,13 +763,13 @@ export default function ReconcileTab({ target, toast, onEditCrew, onAddCrew }: R
                       {isLinked ? (
                         <span
                           className={cn("inline-flex items-center gap-1 text-[11px] font-semibold", isLinked ? "text-emerald-700" : "text-stone-600")}
-                          title="Số điện thoại đã khớp tài khoản CrewSync"
+                          title="Số điện thoại đã khớp tài khoản JobSync"
                         >
                           <span
                             aria-hidden="true"
                             className="h-2 w-2 rounded-full bg-emerald-500"
                           />
-                          Đã liên kết ID SĐT • CrewSync
+                          Đã liên kết số điện thoại • JobSync
                         </span>
                       ) : null}
                       {role ? <Badge tone="orange">{role}</Badge> : null}
@@ -814,6 +847,7 @@ export default function ReconcileTab({ target, toast, onEditCrew, onAddCrew }: R
         )}
       </section>
 
+      <div id="reconcile-tools" className="scroll-mt-16 space-y-4">
       <CrewGoogleSheetPanel onSynced={reload} toast={toast} />
 
       <section className="rounded-3xl bg-white p-4 shadow-sm ring-1 ring-stone-200 sm:p-5">
@@ -821,7 +855,7 @@ export default function ReconcileTab({ target, toast, onEditCrew, onAddCrew }: R
           <h3 className="flex items-center gap-1.5 text-sm font-bold text-stone-900">
             <Coins size={17} className="text-orange-600" /> Bảng giá &amp; định mức
           </h3>
-          <span className="text-xs text-stone-500">Nguồn: price_items · chỉ xem</span>
+          <span className="text-xs text-stone-500">Bảng giá của bạn</span>
         </div>
 
         {prices.length === 0 ? (
@@ -839,7 +873,7 @@ export default function ReconcileTab({ target, toast, onEditCrew, onAddCrew }: R
                   {packageItems.map((p) => (
                     <div
                       key={p.id}
-                      className="rounded-2xl bg-gradient-to-br from-orange-50/80 to-amber-50/60 p-3.5 ring-1 ring-inset ring-orange-200"
+                      className="rounded-2xl bg-stone-50 p-3.5 ring-1 ring-inset ring-stone-200"
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
@@ -925,6 +959,7 @@ export default function ReconcileTab({ target, toast, onEditCrew, onAddCrew }: R
           </div>
         )}
       </section>
+      </div>
     </div>
   );
 }

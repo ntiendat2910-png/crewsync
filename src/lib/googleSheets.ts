@@ -292,7 +292,7 @@ export async function createGoogleCrewSheet(userId: string): Promise<{ spreadshe
   }>(context.accessToken, SHEETS_API, {
     method: "POST",
     body: JSON.stringify({
-      properties: { title: "CrewSync - Danh bạ AE" },
+      properties: { title: "JobSync - Danh bạ AE" },
       sheets: [{ properties: { title: tabName } }],
     }),
   });
@@ -526,7 +526,7 @@ export async function syncGoogleSheetToCrew(userId: string): Promise<{
         .eq("user_id", userId)
         .eq("spreadsheet_id", context.spreadsheetId)
         .eq("crew_id", crewId);
-      if (linkDeleteError) throw new Error(`Đã xóa AE khỏi CrewSync nhưng không xóa được liên kết: ${linkDeleteError.message}`);
+      if (linkDeleteError) throw new Error(`Đã xóa AE khỏi JobSync nhưng không xóa được liên kết: ${linkDeleteError.message}`);
       deleted += 1;
     }
   }

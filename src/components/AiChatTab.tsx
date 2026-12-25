@@ -150,7 +150,7 @@ function ChatJobCard({
 
   return (
     <div className={cn("animate-rise overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-stone-200", isDeleted && "opacity-75")}>
-      <div className="flex items-start gap-3 bg-gradient-to-r from-orange-50 via-amber-50/60 to-white px-3.5 py-3">
+      <div className="flex items-start gap-3 bg-stone-50 px-3.5 py-3">
         <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-orange-600 text-white shadow-sm">
           <Camera size={17} />
         </span>

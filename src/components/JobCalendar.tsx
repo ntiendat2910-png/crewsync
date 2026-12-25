@@ -83,7 +83,7 @@ const LEGEND: Array<{ tone: CalTone; label: string }> = [
   { tone: "rose", label: "[SN] đỏ" },
   { tone: "orange", label: "[ĐN] cam đậm" },
   { tone: "amber", label: "[NT] vàng" },
-  { tone: "violet", label: "Job đi phụ" },
+  { tone: "violet", label: "Được book" },
   { tone: "stone", label: "Tỉnh khác" },
 ];
 
@@ -248,7 +248,7 @@ function MobileDayCard({ ev, date, onOpen }: { ev: CalEvent; date: string; onOpe
         <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
           <span className={cn("text-base font-bold leading-snug text-stone-900", ev.cancelled && "line-through")}>{ev.title}</span>
           <span className={cn("rounded-md bg-white/70 px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-tight ring-1 ring-inset ring-black/5", TONE_ACCENT[ev.tone])}>
-            {ev.kind === "assigned" ? "Job đi phụ" : `[${eventLabel(ev)}]`}
+            {ev.kind === "assigned" ? "Được book" : `[${eventLabel(ev)}]`}
           </span>
         </span>
         <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs font-medium text-stone-600">
@@ -462,7 +462,7 @@ function CalendarEventModal({
   return (
     <Modal
       title={row.title}
-      subtitle={`Job đi phụ · ${dateLabel}`}
+      subtitle={`Được book · ${dateLabel}`}
       onClose={onClose}
       footer={
         maps ? (
@@ -479,7 +479,7 @@ function CalendarEventModal({
       <div className="space-y-3.5">
         <div className="flex flex-wrap items-center gap-1.5">
           <Badge tone="violet" icon={Briefcase}>
-            Job đi phụ của chủ job
+            Việc chủ job phân công
           </Badge>
           <ResponseBadge status={row.responseStatus} />
           {row.role ? <Badge tone="sky">{row.role}</Badge> : null}
@@ -673,7 +673,7 @@ export default function JobCalendar({
             {includeAssigned ? (
               <>
                 <Badge tone="violet" icon={Briefcase}>
-                  Job đi phụ: {monthStats.assignedCount}
+                  Được book: {monthStats.assignedCount}
                 </Badge>
                 <Badge tone="stone">Tổng: {monthStats.total}</Badge>
               </>
@@ -691,7 +691,7 @@ export default function JobCalendar({
             />
             <span className="relative h-5 w-9 shrink-0 rounded-full bg-stone-300 transition after:absolute after:left-0.5 after:top-0.5 after:h-4 after:w-4 after:rounded-full after:bg-white after:shadow after:transition peer-checked:bg-violet-600 peer-checked:after:translate-x-4 peer-focus-visible:ring-2 peer-focus-visible:ring-violet-400" />
             <span className="text-xs font-semibold text-stone-700">
-              Gộp job đi phụ vào lịch
+              Hiện lịch được book
               {loadingAssigned ? <span className="ml-1 text-violet-600">…</span> : null}
             </span>
           </label>
@@ -708,7 +708,7 @@ export default function JobCalendar({
 
       {assignedError ? (
         <p className="rounded-2xl bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-800 ring-1 ring-inset ring-amber-200">
-          Không tải được job đi phụ: {assignedError}
+          Không tải được lịch được book: {assignedError}
         </p>
       ) : null}
 

@@ -4,19 +4,23 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
 import {
   AlertTriangle,
-  ArrowLeftRight,
   Briefcase,
-  Camera,
+  CalendarDays,
   CheckCircle2,
-  HardHat,
+  ChevronDown,
+  FileSpreadsheet,
   LogOut,
+  Plus,
   Settings2,
   Sparkles,
+  Tags,
   type LucideIcon,
+  UsersRound,
 } from "lucide-react";
 import AiChatTab from "./AiChatTab";
 import AssignedTab from "./AssignedTab";
 import AuthScreen from "./AuthScreen";
+import BrandLogo from "./BrandLogo";
 import CrewDataProvider, { useCrewData } from "./CrewDataProvider";
 import CrewModal from "./CrewModal";
 import EditJobModal from "./EditJobModal";
@@ -26,12 +30,13 @@ import NotificationBell from "./NotificationBell";
 import ProfileSettingsModal from "./ProfileSettingsModal";
 import ReconcileTab, { type ReconcileTarget } from "./ReconcileTab";
 import SearchBar from "./SearchBar";
-import { Spinner } from "./ui";
+import WorkspaceRightSidebar from "./WorkspaceRightSidebar";
+import { Avatar, Spinner } from "./ui";
 import { clearLocalChat } from "@/lib/chatStore";
 import { getSupabase } from "@/lib/supabase";
 import type { AppNotification, AssignmentResponse, CrewMember, JobWithAssignments } from "@/lib/types";
 import type { NotificationTabCounts } from "@/lib/db";
-import { cn } from "@/lib/utils";
+import { cn, todayVN } from "@/lib/utils";
 
 type TabKey = "ai" | "jobs" | "assigned" | "reconcile";
 type ToastTone = "ok" | "err";
@@ -40,18 +45,16 @@ type ToastFn = (message: string, tone?: ToastTone) => void;
 const TABS: Array<{ key: TabKey; label: string; short: string; icon: LucideIcon }> = [
   { key: "ai", label: "Trợ lý AI", short: "Trợ lý AI", icon: Sparkles },
   { key: "jobs", label: "Job của tôi", short: "Job của tôi", icon: Briefcase },
-  { key: "assigned", label: "Job đi phụ", short: "Đi phụ", icon: HardHat },
-  { key: "reconcile", label: "Tra cứu & Đối soát", short: "Đối soát", icon: ArrowLeftRight },
+  { key: "assigned", label: "Được book", short: "Được book", icon: CalendarDays },
+  { key: "reconcile", label: "Nhân sự", short: "Nhân sự", icon: UsersRound },
 ];
 
 function Splash() {
   return (
     <div className="grid min-h-dvh place-items-center px-6">
       <div className="flex flex-col items-center gap-3 text-center">
-        <span className="grid h-14 w-14 place-items-center rounded-2xl bg-gradient-to-br from-orange-400 to-orange-700 text-white shadow-lg shadow-orange-600/25">
-          <Camera size={28} strokeWidth={2.4} />
-        </span>
-        <p className="text-lg font-extrabold tracking-tight text-stone-900">CrewSync</p>
+        <BrandLogo className="h-14 w-14 rounded-2xl" />
+        <p className="text-lg font-extrabold tracking-tight text-stone-900">JobSync</p>
         <p className="inline-flex items-center gap-2 text-sm text-stone-500">
           <Spinner size={15} /> Đang kiểm tra đăng nhập…
         </p>
@@ -68,6 +71,11 @@ function AppShell({ session }: { session: Session }) {
     assignmentResponse: 0,
   });
   const [pendingAssignmentCount, setPendingAssignmentCount] = useState(0);
+  const [assignedRefreshKey, setAssignedRefreshKey] = useState(0);
+  const [createRequest, setCreateRequest] = useState<{ id: number; date: string } | null>(null);
+  const createRequestSequence = useRef(0);
+  const [calendarRequest, setCalendarRequest] = useState(false);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [notificationTarget, setNotificationTarget] = useState<{
     tab: "jobs" | "assigned";
     jobId: string;
@@ -173,6 +181,23 @@ function AppShell({ session }: { session: Session }) {
     setTab("reconcile");
   }, []);
 
+  const handleOpenReconcileSection = useCallback((section: NonNullable<ReconcileTarget["section"]>) => {
+    setReconcileTarget({ section });
+    setReconcileStamp((s) => s + 1);
+    setTab("reconcile");
+  }, []);
+
+  const handleCreateQuickJob = useCallback(() => {
+    createRequestSequence.current += 1;
+    setCreateRequest({ id: createRequestSequence.current, date: todayVN() });
+    setTab("jobs");
+  }, []);
+
+  const handleOpenAssignedJob = useCallback((jobId: string, assignmentId: string | null) => {
+    setNotificationTarget({ tab: "assigned", jobId, assignmentId });
+    setTab("assigned");
+  }, []);
+
   const handleEditCrew = useCallback((member: CrewMember) => {
     setCrewModal({ member });
   }, []);
@@ -197,29 +222,66 @@ function AppShell({ session }: { session: Session }) {
   const editingJob = editJob ? jobs.find((j) => j.id === editJob.jobId) ?? editJob.fallback ?? null : null;
   const userName = profile?.full_name || session.user.user_metadata?.full_name || userEmail || "Tài khoản của bạn";
   const userSub = profile?.main_role || profile?.email || userEmail || "";
+  const tabCount = (key: TabKey) => key === "assigned"
+    ? pendingAssignmentCount + unreadNotificationCounts.jobAssigned
+    : key === "jobs" ? unreadNotificationCounts.assignmentResponse : 0;
+  const handleOpenCalendar = useCallback(() => {
+    setCalendarRequest(true);
+    setTab("jobs");
+  }, []);
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden">
-      <header className="z-20 shrink-0 border-b border-stone-200/80 bg-white/85 backdrop-blur-md">
-        <div className="mx-auto w-full max-w-5xl px-3 pb-2.5 pt-2.5 sm:px-6">
-          <div className="flex items-center gap-2.5 sm:gap-4">
-            <div className="flex min-w-0 shrink-0 items-center gap-2">
-              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-orange-400 to-orange-700 text-white shadow-md shadow-orange-600/25">
-                <Camera size={20} strokeWidth={2.4} />
-              </span>
-              <span className="hidden min-w-0 lg:block">
-                <span className="block text-base font-extrabold leading-tight tracking-tight text-stone-900">CrewSync</span>
-                <span className="block max-w-[160px] truncate text-[11px] leading-tight text-stone-500">
-                  {String(userName)}
-                  {userSub ? ` · ${userSub}` : ""}
-                </span>
-              </span>
-            </div>
-
-            <div className="min-w-0 flex-1">
+      <header className="sticky top-0 z-20 h-14 shrink-0 border-b border-stone-200 bg-white/95 backdrop-blur-md">
+        <div className="mx-auto flex h-full w-full max-w-[1800px] items-center gap-3 px-3 sm:px-5">
+          <div className="flex min-w-0 flex-1 basis-[280px] items-center gap-2.5">
+            <BrandLogo className="h-9 w-9 rounded-xl" />
+            <span className="shrink-0 text-lg font-extrabold tracking-tight text-stone-900">JobSync</span>
+            <div className="ml-2 hidden min-w-0 max-w-[320px] flex-1 xl:block">
               <SearchBar onOpenJob={handleOpenJob} onReconcile={handleReconcile} onEditCrew={handleEditCrew} />
             </div>
+          </div>
 
+          <nav aria-label="Điều hướng chính" className="hidden h-full flex-1 items-center justify-center gap-1 lg:flex">
+            {TABS.map((item) => {
+              const active = tab === item.key;
+              const count = tabCount(item.key);
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => setTab(item.key)}
+                  aria-current={active ? "page" : undefined}
+                  className={cn(
+                    "relative inline-flex h-full min-w-[92px] flex-col items-center justify-center gap-0.5 px-4 text-xs font-bold transition",
+                    active ? "text-orange-500 after:absolute after:bottom-0 after:left-3 after:right-3 after:h-[3px] after:rounded-full after:bg-orange-500" : "text-stone-500 hover:text-stone-900"
+                  )}
+                >
+                  <span className="relative">
+                    <item.icon size={19} strokeWidth={active ? 2.5 : 2} />
+                    {count > 0 ? (
+                      <span className="absolute -right-3 -top-2 grid h-4 min-w-4 place-items-center rounded-full bg-rose-600 px-1 text-[10px] font-extrabold leading-none text-white">
+                        {count > 99 ? "99+" : count}
+                      </span>
+                    ) : null}
+                  </span>
+                  {item.label}
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="flex shrink-0 items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={handleCreateQuickJob}
+              title="Tạo job mới"
+              aria-label="Tạo job mới"
+              className="inline-flex h-10 w-10 items-center justify-center gap-1.5 rounded-full bg-orange-600 text-sm font-bold text-white shadow-sm transition hover:bg-orange-700 sm:w-auto sm:px-3"
+            >
+              <Plus size={19} />
+              <span className="hidden sm:inline">Tạo job</span>
+            </button>
             <NotificationBell
               userId={userId}
               refreshKey={tab}
@@ -227,70 +289,108 @@ function AppShell({ session }: { session: Session }) {
               onOpenNotification={handleOpenNotification}
               onOpenJob={handleOpenJob}
             />
-
-            <button
-              type="button"
-              onClick={() => setProfileSettingsOpen(true)}
-              title="Cài đặt tài khoản"
-              aria-label="Cài đặt tài khoản"
-              className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-white text-stone-500 shadow-sm ring-1 ring-stone-200 transition hover:bg-stone-50 hover:text-orange-600 active:scale-95"
-            >
-              <Settings2 size={18} />
-            </button>
-
-            <button
-              type="button"
-              onClick={handleLogout}
-              title="Đăng xuất"
-              aria-label="Đăng xuất"
-              className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-white text-stone-500 shadow-sm ring-1 ring-stone-200 transition hover:bg-stone-50 hover:text-rose-600 active:scale-95"
-            >
-              <LogOut size={18} />
-            </button>
-          </div>
-
-          <nav aria-label="Điều hướng chính" className="mt-2.5 hidden items-center gap-1 rounded-2xl bg-stone-100/80 p-1 md:flex">
-            {TABS.map((t) => (
+            <div className="relative">
               <button
-                key={t.key}
                 type="button"
-                onClick={() => setTab(t.key)}
-                aria-current={tab === t.key ? "page" : undefined}
-                className={cn(
-                  "inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-xl px-3 text-sm font-semibold transition",
-                  tab === t.key
-                    ? "bg-white text-orange-700 shadow-sm ring-1 ring-stone-200"
-                    : "text-stone-600 hover:text-stone-900"
-                )}
+                onClick={() => setProfileMenuOpen((open) => !open)}
+                aria-expanded={profileMenuOpen}
+                aria-label="Mở menu tài khoản"
+                className="inline-flex h-10 items-center gap-1 rounded-full bg-stone-100 p-1 pr-2 text-stone-700 transition hover:bg-stone-200"
               >
-                <span className="relative">
-                  <t.icon size={17} strokeWidth={tab === t.key ? 2.4 : 2} />
-                  {(() => {
-                    const count =
-                      t.key === "assigned"
-                        ? pendingAssignmentCount + unreadNotificationCounts.jobAssigned
-                        : t.key === "jobs"
-                          ? unreadNotificationCounts.assignmentResponse
-                          : 0;
-                    return count > 0 ? (
-                      <span className="absolute -right-3 -top-2 grid h-4 min-w-4 place-items-center rounded-full bg-rose-600 px-1 text-[10px] font-extrabold leading-none text-white">
-                        {count > 99 ? "99+" : count}
-                      </span>
-                    ) : null;
-                  })()}
-                </span>
-                {t.label}
+                <Avatar name={userName} size="sm" />
+                <ChevronDown size={14} />
               </button>
-            ))}
-          </nav>
+              {profileMenuOpen ? (
+                <div className="absolute right-0 top-12 z-50 w-56 rounded-2xl bg-white p-2 shadow-xl ring-1 ring-stone-200">
+                  <p className="truncate px-3 py-2 text-xs font-bold text-stone-500">{userName}</p>
+                  <button
+                    type="button"
+                    onClick={() => { setProfileMenuOpen(false); setProfileSettingsOpen(true); }}
+                    className="flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-stone-800 hover:bg-stone-50"
+                  >
+                    <Settings2 size={16} /> Cài đặt tài khoản
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleLogout}
+                    className="flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-rose-700 hover:bg-rose-50"
+                  >
+                    <LogOut size={16} /> Đăng xuất
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          </div>
         </div>
       </header>
 
       <main className="min-h-0 flex-1">
-        <div className="mx-auto h-full w-full max-w-5xl px-3 pt-3 sm:px-6 sm:pt-4 md:pb-5">
+        <div className="mx-auto grid h-full w-full max-w-[1800px] grid-cols-1 items-stretch gap-4 px-3 pt-3 sm:px-5 lg:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[260px_minmax(0,1fr)_280px]">
+          <aside className="thin-scrollbar sticky top-[4.5rem] hidden max-h-[calc(100dvh-4.5rem)] space-y-4 overflow-y-auto pb-4 lg:block">
+            <button
+              type="button"
+              onClick={() => setProfileSettingsOpen(true)}
+              className="flex w-full items-center gap-3 rounded-2xl bg-white p-3 text-left ring-1 ring-stone-200 transition hover:bg-stone-50"
+            >
+              <Avatar name={userName} size="lg" />
+              <span className="min-w-0">
+                <span className="block truncate text-sm font-bold text-stone-900">{userName}</span>
+                <span className="mt-0.5 block truncate text-xs text-stone-500">{userSub || "Mở cài đặt tài khoản"}</span>
+              </span>
+            </button>
+
+            <section className="rounded-2xl bg-white p-2 ring-1 ring-stone-200">
+              <p className="px-2.5 pb-1 pt-2 text-[10px] font-extrabold uppercase tracking-[0.14em] text-stone-400">Không gian làm việc</p>
+              <nav aria-label="Menu chính" className="space-y-1">
+                {TABS.map((item) => {
+                  const active = tab === item.key;
+                  const count = tabCount(item.key);
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => setTab(item.key)}
+                      className={cn(
+                        "flex w-full items-center gap-3 rounded-xl px-2.5 py-2.5 text-left text-sm font-bold transition",
+                        active ? "bg-orange-50 text-orange-700" : "text-stone-600 hover:bg-stone-50 hover:text-stone-900"
+                      )}
+                    >
+                      <span className={cn("grid h-8 w-8 shrink-0 place-items-center rounded-lg", active ? "bg-orange-100 text-orange-700" : "bg-stone-100 text-stone-500")}>
+                        <item.icon size={17} />
+                      </span>
+                      <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                      {count > 0 ? <span className="rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-extrabold text-white">{count > 99 ? "99+" : count}</span> : null}
+                    </button>
+                  );
+                })}
+              </nav>
+            </section>
+
+            <section className="rounded-2xl bg-white p-2 ring-1 ring-stone-200">
+              <p className="px-2.5 pb-1 pt-2 text-[10px] font-extrabold uppercase tracking-[0.14em] text-stone-400">Kết nối & tiện ích</p>
+              <div className="space-y-1">
+                <button type="button" onClick={handleOpenCalendar} className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-sm font-semibold text-stone-700 hover:bg-stone-50">
+                  <CalendarDays size={17} className="text-sky-400" /> Google Lịch
+                </button>
+                <button type="button" onClick={() => handleOpenReconcileSection("tools")} className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-sm font-semibold text-stone-700 hover:bg-stone-50">
+                  <FileSpreadsheet size={17} className="text-emerald-400" /> Google Sheets
+                </button>
+                <button type="button" onClick={() => handleOpenReconcileSection("tools")} className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-sm font-semibold text-stone-700 hover:bg-stone-50">
+                  <Tags size={17} className="text-orange-400" /> Bảng giá gói
+                </button>
+              </div>
+            </section>
+
+            <section className="rounded-2xl border border-dashed border-stone-300 bg-stone-50/70 p-3">
+              <p className="text-sm font-bold text-stone-800">Tiện ích mở rộng</p>
+              <p className="mt-1 text-xs leading-relaxed text-stone-500">Khu vực dành cho các công cụ mới của JobSync.</p>
+            </section>
+          </aside>
+
+          <section className="h-full min-h-0 min-w-0">
           <div
             className={cn(
-              "h-full min-h-0 pb-[calc(4.75rem+env(safe-area-inset-bottom))] md:pb-0",
+              "h-full min-h-0 pb-[calc(4.75rem+env(safe-area-inset-bottom))] lg:pb-0",
               tab === "ai" ? "block" : "hidden"
             )}
           >
@@ -299,14 +399,19 @@ function AppShell({ session }: { session: Session }) {
 
           <div
             className={cn(
-              "thin-scrollbar h-full overflow-y-auto pb-28 md:pb-4",
+              "thin-scrollbar h-full overflow-y-auto pb-28 lg:pb-4",
               tab === "jobs" ? "block" : "hidden"
             )}
           >
             <JobsTab
+              key="owner-jobs"
               onEditJob={handleOpenJob}
               onEditCrew={handleEditCrew}
               onAddCrew={handleAddCrew}
+              createRequest={createRequest}
+              onCreateRequestHandled={() => setCreateRequest(null)}
+              showCalendarRequest={calendarRequest}
+              onCalendarRequestHandled={() => setCalendarRequest(false)}
               toast={toast}
               assignmentResponseUpdates={assignmentResponseUpdates}
               highlightJobId={notificationTarget?.tab === "jobs" ? notificationTarget.jobId : null}
@@ -316,11 +421,12 @@ function AppShell({ session }: { session: Session }) {
 
           <div
             className={cn(
-              "thin-scrollbar h-full overflow-y-auto pb-28 md:pb-4",
+              "thin-scrollbar h-full overflow-y-auto pb-28 lg:pb-4",
               tab === "assigned" ? "block" : "hidden"
             )}
           >
             <AssignedTab
+              key={assignedRefreshKey}
               active={tab === "assigned"}
               toast={toast}
               onAssignmentResponse={handleAssignmentResponse}
@@ -333,7 +439,7 @@ function AppShell({ session }: { session: Session }) {
 
           <div
             className={cn(
-              "thin-scrollbar h-full overflow-y-auto pb-28 md:pb-4",
+              "thin-scrollbar h-full overflow-y-auto pb-28 lg:pb-4",
               tab === "reconcile" ? "block" : "hidden"
             )}
           >
@@ -345,12 +451,22 @@ function AppShell({ session }: { session: Session }) {
               onAddCrew={handleAddCrew}
             />
           </div>
+          </section>
+
+          <WorkspaceRightSidebar
+            jobs={jobs}
+            onOpenJob={handleOpenJob}
+            onOpenAssigned={handleOpenAssignedJob}
+            onAssignmentResponse={handleAssignmentResponse}
+            onRefreshAssigned={() => setAssignedRefreshKey((key) => key + 1)}
+            toast={toast}
+          />
         </div>
       </main>
 
       <nav
         aria-label="Điều hướng chính"
-        className="pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-stone-200 bg-white/95 backdrop-blur-md md:hidden"
+        className="pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-stone-200 bg-white/95 backdrop-blur-md lg:hidden"
       >
         <div className="mx-auto grid max-w-lg grid-cols-4">
           {TABS.map((t) => {
@@ -390,7 +506,7 @@ function AppShell({ session }: { session: Session }) {
       </nav>
 
       {toastState ? (
-        <div className="pointer-events-none fixed inset-x-0 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] z-[70] flex justify-center px-4 md:bottom-6">
+        <div className="pointer-events-none fixed inset-x-0 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] z-[70] flex justify-center px-4 lg:bottom-6">
           <div
             key={toastState.id}
             role="status"

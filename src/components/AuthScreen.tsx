@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { getSupabase, isSupabaseConfigured } from "@/lib/supabase";
 import { isProfilePhoneAvailable } from "@/lib/db";
+import BrandLogo from "./BrandLogo";
 import { btnPrimary, inputCls, labelCls, Spinner } from "./ui";
 import {
   cn,
@@ -162,11 +163,9 @@ export default function AuthScreen() {
         <div className="pointer-events-none absolute -right-32 -top-32 h-96 w-96 rounded-full bg-orange-600/40 blur-3xl" />
         <div className="pointer-events-none absolute -bottom-40 -left-24 h-96 w-96 rounded-full bg-rose-600/25 blur-3xl" />
         <div className="relative flex items-center gap-3">
-          <span className="grid h-12 w-12 place-items-center rounded-2xl bg-gradient-to-br from-orange-400 to-orange-700 shadow-lg shadow-orange-900/40">
-            <Camera size={24} strokeWidth={2.4} />
-          </span>
+          <BrandLogo className="h-12 w-12 rounded-2xl" />
           <div>
-            <p className="text-2xl font-extrabold tracking-tight">CrewSync</p>
+            <p className="text-2xl font-extrabold tracking-tight">JobSync</p>
             <p className="text-sm text-stone-400">Điều phối job quay chụp &amp; ekip AE</p>
           </div>
         </div>
@@ -197,18 +196,16 @@ export default function AuthScreen() {
           </ul>
         </div>
 
-        <p className="relative mt-10 text-xs text-stone-500">CrewSync · Dùng được trên điện thoại và máy tính, cài như app thật.</p>
+        <p className="relative mt-10 text-xs text-stone-500">JobSync · Dùng được trên điện thoại và máy tính, cài như ứng dụng.</p>
       </aside>
 
       {/* Form panel */}
       <main className="flex flex-1 items-center justify-center px-4 py-8 sm:px-8">
         <div className="w-full max-w-md">
           <div className="mb-6 flex items-center gap-3 lg:hidden">
-            <span className="grid h-11 w-11 place-items-center rounded-2xl bg-gradient-to-br from-orange-400 to-orange-700 text-white shadow-lg shadow-orange-600/25">
-              <Camera size={22} strokeWidth={2.4} />
-            </span>
+            <BrandLogo className="h-11 w-11 rounded-2xl" />
             <div>
-              <p className="text-xl font-extrabold tracking-tight text-stone-900">CrewSync</p>
+              <p className="text-xl font-extrabold tracking-tight text-stone-900">JobSync</p>
               <p className="text-sm text-stone-500">Quản lý job quay chụp &amp; ekip AE</p>
             </div>
           </div>

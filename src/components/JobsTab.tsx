@@ -86,6 +86,10 @@ interface JobsTabProps {
   onEditJob: (jobId: string) => void;
   onEditCrew: (member: CrewMember) => void;
   onAddCrew: (initialValues?: { fullName?: string; phone?: string; email?: string }) => void;
+  createRequest: { id: number; date: string } | null;
+  onCreateRequestHandled: () => void;
+  showCalendarRequest: boolean;
+  onCalendarRequestHandled: () => void;
   toast: (message: string, tone?: "ok" | "err") => void;
   assignmentResponseUpdates: AssignmentResponse[];
   highlightJobId: string | null;
@@ -347,7 +351,7 @@ function OwnerJobCard({
                         <ResponseBadge status={a.response_status} />
                       </div>
                       {linkedProfile ? (
-                        <Badge tone="emerald">Đang đồng bộ tự động từ tài khoản CrewSync</Badge>
+                        <Badge tone="emerald">Đang đồng bộ tự động từ tài khoản JobSync</Badge>
                       ) : null}
                       <p className="truncate text-xs text-stone-500">{meta || "—"}</p>
                       {a.response_status === "declined" && a.decline_reason ? (
@@ -437,7 +441,7 @@ function OwnerJobCard({
                           )}
                         >
                           {busy ? <Spinner size={13} /> : paid ? <CheckCircle2 size={14} /> : <Clock size={14} />}
-                          {paid ? "Đã trả công" : "Chưa trả công"}
+                          {paid ? "Đã chuyển công" : "Chưa chuyển công"}
                         </button>
                         {a.total_wage > 0 ? (
                           <button
@@ -574,6 +578,10 @@ export default function JobsTab({
   onEditJob,
   onEditCrew,
   onAddCrew,
+  createRequest,
+  onCreateRequestHandled,
+  showCalendarRequest,
+  onCalendarRequestHandled,
   toast,
   assignmentResponseUpdates,
   highlightJobId,
@@ -1108,7 +1116,7 @@ export default function JobsTab({
       ) : null}
       {linkedProfilesError ? (
         <p role="status" className="rounded-xl bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800 ring-1 ring-inset ring-amber-200">
-          Chưa cập nhật được thông tin liên kết CrewSync của AE: {linkedProfilesError}
+          Chưa cập nhật được thông tin liên kết JobSync của AE: {linkedProfilesError}
         </p>
       ) : null}
 
@@ -1307,16 +1315,19 @@ export default function JobsTab({
           }
         >
           <p className="text-sm leading-relaxed text-stone-600">
-            Bạn có thể nhập thông tin ngân hàng trong Danh bạ AE. Nếu AE đã có tài khoản CrewSync, thông tin ngân hàng họ tự lưu sẽ được ưu tiên.
+            Bạn có thể nhập thông tin ngân hàng trong Danh bạ Ekip. Nếu AE đã có tài khoản JobSync, thông tin ngân hàng họ tự lưu sẽ được ưu tiên.
           </p>
         </Modal>
       ) : null}
 
-      {createFor ? (
+      {createFor || createRequest ? (
         <EditJobModal
-          key={`create-${createFor.date}`}
-          initialDate={createFor.date}
-          onClose={() => setCreateFor(null)}
+          key={`create-${createRequest?.id ?? createFor?.date}`}
+          initialDate={createRequest?.date ?? createFor?.date}
+          onClose={() => {
+            setCreateFor(null);
+            onCreateRequestHandled();
+          }}
           onSaved={reload}
           onCreated={(created) => {
             const withEmail = created.assignments.filter((a) => a.worker_email);
@@ -1367,7 +1378,15 @@ export default function JobsTab({
         />
       ) : null}
 
-      {gcalOpen ? <GoogleCalendarModal onClose={() => setGcalOpen(false)} toast={toast} /> : null}
+      {gcalOpen || showCalendarRequest ? (
+        <GoogleCalendarModal
+          onClose={() => {
+            setGcalOpen(false);
+            onCalendarRequestHandled();
+          }}
+          toast={toast}
+        />
+      ) : null}
     </div>
   );
 }

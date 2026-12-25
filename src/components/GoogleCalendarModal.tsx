@@ -158,8 +158,8 @@ export default function GoogleCalendarModal({ onClose, toast }: GoogleCalendarMo
       const res = await saveGoogleCalendarSettings({ action: "create_dedicated" });
       applyStatus(res.status);
       await refreshCalendars();
-      if (res.warning) toast(`Đã tạo lịch riêng CrewSync Jobs. Lưu ý webhook: ${res.warning}`, "ok");
-      else toast("Đã tạo lịch riêng “CrewSync Jobs” trên Google Lịch.", "ok");
+      if (res.warning) toast(`Đã tạo lịch riêng JobSync Jobs. Lưu ý webhook: ${res.warning}`, "ok");
+      else toast("Đã tạo lịch riêng “JobSync Jobs” trên Google Lịch.", "ok");
     } catch (e) {
       const msg = errorMessage(e);
       setPageError(msg);
@@ -172,7 +172,7 @@ export default function GoogleCalendarModal({ onClose, toast }: GoogleCalendarMo
   const handleSaveSettings = async () => {
     if (busy) return;
     if (!selectedCalendarId) {
-      toast("Hãy tạo lịch riêng CrewSync Jobs hoặc chọn một lịch Google trước.", "err");
+      toast("Hãy tạo lịch riêng JobSync Jobs hoặc chọn một lịch Google trước.", "err");
       return;
     }
     setPageError(null);
@@ -208,7 +208,7 @@ export default function GoogleCalendarModal({ onClose, toast }: GoogleCalendarMo
       if (userId) markGoogleAutoSyncDone(userId);
       const dbg = result.debug;
       const debugTail = dbg
-        ? ` (Google đọc ${dbg.google_events} sự kiện · CrewSync đọc ${dbg.local_jobs} job${dbg.used_sync_token ? "" : " · quét toàn bộ"})`
+        ? ` (Google đọc ${dbg.google_events} sự kiện · JobSync đọc ${dbg.local_jobs} job${dbg.used_sync_token ? "" : " · quét toàn bộ"})`
         : "";
       const errorList = (result.errors ?? []).filter((e) => e && e !== result.error);
       if (result.error) {
@@ -267,7 +267,7 @@ export default function GoogleCalendarModal({ onClose, toast }: GoogleCalendarMo
   return (
     <Modal
       title="Google Lịch"
-      subtitle="Đồng bộ 2 chiều lịch job giữa CrewSync và Google Lịch (đa tài khoản, OAuth 2.0)"
+      subtitle="Đồng bộ hai chiều lịch việc giữa JobSync và Google Lịch"
       onClose={onClose}
       maxWidth="sm:max-w-2xl"
     >
@@ -301,20 +301,20 @@ export default function GoogleCalendarModal({ onClose, toast }: GoogleCalendarMo
 
             {!connected ? (
               <div className="space-y-4">
-                <div className="rounded-3xl border border-stone-200 bg-gradient-to-br from-white to-orange-50/60 p-5">
+                <div className="rounded-3xl border border-stone-200 bg-stone-50 p-5">
                   <div className="flex items-center gap-3">
                     <span className="grid h-11 w-11 place-items-center rounded-2xl bg-white text-orange-600 shadow-sm ring-1 ring-inset ring-orange-200">
                       <CalendarDays size={22} />
                     </span>
                     <div>
                       <h3 className="text-base font-bold text-stone-900">Kết nối Google Lịch của bạn</h3>
-                      <p className="text-sm text-stone-600">Mỗi tài khoản CrewSync kết nối Google Lịch riêng của mình.</p>
+                      <p className="text-sm text-stone-600">Mỗi tài khoản JobSync kết nối Google Lịch riêng của mình.</p>
                     </div>
                   </div>
                   <ul className="mt-4 space-y-1.5 text-sm leading-relaxed text-stone-700">
-                    <li>• Job tạo/sửa/xóa trong CrewSync tự cập nhật sang Google Lịch.</li>
-                    <li>• Sự kiện mới trên Google Lịch (đúng bộ lọc) tự thành job chờ bổ sung giá/AE.</li>
-                    <li>• AE nhận Job đi phụ kèm tiền công của mình — không bao giờ có giá thu khách.</li>
+                    <li>• Việc tạo, sửa hoặc xóa trong JobSync tự cập nhật sang Google Lịch.</li>
+                    <li>• Sự kiện mới trên Google Lịch (đúng bộ lọc) trở thành việc cần bổ sung giá hoặc ekip.</li>
+                    <li>• AE nhận việc được book kèm tiền công của mình — không bao giờ có giá thu khách.</li>
                     <li>• Có thể ngắt kết nối bất cứ lúc nào; sự kiện trên Google được giữ nguyên.</li>
                   </ul>
                   <button
@@ -370,9 +370,9 @@ export default function GoogleCalendarModal({ onClose, toast }: GoogleCalendarMo
                 <div className="rounded-2xl border border-orange-200 bg-orange-50/60 p-4">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <h3 className="text-sm font-bold text-stone-900">Tạo lịch riêng “CrewSync Jobs” (Khuyên dùng)</h3>
+                      <h3 className="text-sm font-bold text-stone-900">Tạo lịch riêng “JobSync Jobs” (Khuyên dùng)</h3>
                       <p className="mt-1 text-xs leading-relaxed text-stone-600">
-                        Tạo một lịch phụ riêng trong Google Lịch của bạn, chỉ chứa job CrewSync — an toàn nhất, không lẫn
+                        Tạo một lịch phụ riêng trong Google Lịch của bạn, chỉ chứa việc từ JobSync — an toàn nhất, không lẫn
                         lịch cá nhân và không kéo nhầm sự kiện khác.
                       </p>
                     </div>
@@ -383,7 +383,7 @@ export default function GoogleCalendarModal({ onClose, toast }: GoogleCalendarMo
                       disabled={busy !== null}
                     >
                       {busy === "dedicated" ? <Spinner size={16} /> : <Plus size={16} />}
-                      Tạo lịch riêng CrewSync Jobs
+                      Tạo lịch riêng JobSync Jobs
                     </button>
                   </div>
                 </div>
@@ -433,7 +433,7 @@ export default function GoogleCalendarModal({ onClose, toast }: GoogleCalendarMo
                       <span>
                         <span className="font-semibold text-stone-800">Lịch riêng</span>
                         <span className="block text-xs text-stone-600">
-                          Mọi sự kiện trong lịch đã chọn là job CrewSync. Chỉ dùng cho lịch riêng CrewSync Jobs.
+                          Mọi sự kiện trong lịch đã chọn sẽ được quản lý trong JobSync. Chỉ dùng cho lịch riêng JobSync Jobs.
                         </span>
                       </span>
                     </label>
@@ -465,7 +465,7 @@ export default function GoogleCalendarModal({ onClose, toast }: GoogleCalendarMo
                       <span>
                         <span className="font-semibold text-stone-800">Toàn bộ</span>
                         <span className="block text-xs text-stone-600">
-                          Kéo mọi sự kiện trong lịch thành job CrewSync (trừ sự kiện do CrewSync tạo).
+                          Kéo mọi sự kiện trong lịch thành việc trong JobSync (trừ sự kiện do JobSync tạo).
                         </span>
                       </span>
                     </label>
@@ -473,8 +473,8 @@ export default function GoogleCalendarModal({ onClose, toast }: GoogleCalendarMo
                       <div className="flex items-start gap-2 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800 ring-1 ring-inset ring-amber-200">
                         <AlertCircle size={14} className="mt-0.5 shrink-0" />
                         <span>
-                          Cảnh báo: chế độ “Toàn bộ” sẽ biến sự kiện cá nhân thành job chờ bổ sung giá/AE. Nên dùng
-                          “Tạo lịch riêng CrewSync Jobs” thay thế.
+                          Cảnh báo: chế độ “Toàn bộ” sẽ biến sự kiện cá nhân thành việc cần bổ sung giá hoặc ekip. Nên dùng
+                          “Tạo lịch riêng JobSync Jobs” thay thế.
                         </span>
                       </div>
                     ) : null}
@@ -506,7 +506,7 @@ export default function GoogleCalendarModal({ onClose, toast }: GoogleCalendarMo
                     />
                     <span>
                       <span className="block text-sm font-semibold text-stone-800">
-                        Đồng bộ cả Job đi phụ sang Google Lịch của tôi
+                        Đồng bộ cả việc được book sang Google Lịch của tôi
                       </span>
                       <span className="block text-xs leading-relaxed text-stone-600">
                         Nhận lịch các job bạn được phân công làm AE (chỉ vai trò, địa điểm, tiền công của bạn — không có
@@ -556,7 +556,7 @@ export default function GoogleCalendarModal({ onClose, toast }: GoogleCalendarMo
                       <p className="font-semibold text-stone-800">Kết quả đồng bộ gần nhất</p>
                       <p className="mt-1">
                         Google đọc được <span className="font-semibold">{lastResult.debug?.google_events ?? 0}</span>{" "}
-                        sự kiện ({lastResult.debug?.google_pages ?? 0} trang) · CrewSync đọc được{" "}
+                        sự kiện ({lastResult.debug?.google_pages ?? 0} trang) · JobSync đọc được{" "}
                         <span className="font-semibold">{lastResult.debug?.local_jobs ?? 0}</span> job và{" "}
                         <span className="font-semibold">{lastResult.debug?.local_assignments ?? 0}</span> phân công.
                       </p>
@@ -635,7 +635,7 @@ export default function GoogleCalendarModal({ onClose, toast }: GoogleCalendarMo
                   )}
                 </div>
                 <p className="text-[11px] leading-relaxed text-stone-500">
-                  Google Lịch là đồng bộ phụ: nếu Google tạm lỗi, job và phân công trong CrewSync vẫn được lưu bình
+                  Google Lịch là đồng bộ phụ: nếu Google tạm lỗi, việc và phân công trong JobSync vẫn được lưu bình
                   thường.
                 </p>
               </div>

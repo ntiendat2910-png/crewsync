@@ -48,7 +48,7 @@ export function buildJobEmailDraft(
   const maps = buildMapsUrl(job.location, job.maps_url);
   const wage = Number(assignment.total_wage ?? assignment.quantity * assignment.unit_price) || 0;
 
-  const subject = `[CrewSync] Lịch làm việc: ${job.title} — ${dateLine}`;
+  const subject = `[JobSync] Lịch làm việc: ${job.title} — ${dateLine}`;
 
   const lines: string[] = [
     `Chào ${workerName},`,

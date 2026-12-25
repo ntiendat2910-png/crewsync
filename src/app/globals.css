@@ -6,7 +6,13 @@
 }
 
 :root {
-  color-scheme: light;
+  color-scheme: dark;
+  --app-bg: #18191a;
+  --app-surface: #242526;
+  --app-input: #3a3b3c;
+  --app-border: #3e4042;
+  --app-text: #e4e6eb;
+  --app-muted: #b0b3b8;
 }
 
 html {
@@ -15,15 +21,244 @@ html {
 }
 
 body {
-  background-color: #f6f4ef;
-  background-image:
-    radial-gradient(1100px 520px at 100% -8%, rgba(251, 146, 60, 0.14), transparent 62%),
-    radial-gradient(900px 480px at -12% 12%, rgba(14, 165, 233, 0.08), transparent 58%);
-  background-attachment: fixed;
-  color: #1c1917;
+  background: var(--app-bg);
+  color: var(--app-text);
   font-family: var(--font-sans);
   -webkit-tap-highlight-color: transparent;
   overscroll-behavior-y: none;
+}
+
+input,
+textarea,
+select,
+option {
+  color-scheme: dark;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: #8a8d91;
+}
+
+[class~="bg-white"],
+[class~="bg-white/60"],
+[class~="bg-white/70"],
+[class~="bg-white/80"],
+[class~="bg-white/85"],
+[class~="bg-white/90"],
+[class~="bg-white/95"] {
+  background-color: var(--app-surface) !important;
+}
+
+[class~="bg-stone-50"],
+[class~="bg-stone-50/50"],
+[class~="bg-stone-50/60"],
+[class~="bg-stone-50/70"],
+[class~="bg-stone-50/80"],
+[class~="bg-stone-50/90"],
+[class~="bg-stone-100"],
+[class~="bg-stone-100/60"],
+[class~="bg-stone-100/70"],
+[class~="bg-stone-100/80"] {
+  background-color: var(--app-surface) !important;
+}
+
+[class~="bg-stone-200"],
+[class~="bg-stone-200/60"],
+[class~="bg-stone-200/70"],
+[class~="bg-stone-200/80"],
+[class~="bg-stone-300"],
+[class~="bg-stone-400"] {
+  background-color: var(--app-input) !important;
+}
+
+[class~="bg-orange-50"],
+[class~="bg-orange-50/40"],
+[class~="bg-orange-50/50"],
+[class~="bg-orange-50/60"],
+[class~="bg-orange-50/70"],
+[class~="bg-orange-50/80"],
+[class~="bg-orange-100"],
+[class~="bg-orange-100/60"],
+[class~="bg-orange-200"],
+[class~="bg-orange-200/80"],
+[class~="bg-amber-50"],
+[class~="bg-amber-50/50"],
+[class~="bg-amber-50/60"],
+[class~="bg-amber-50/70"],
+[class~="bg-amber-50/80"],
+[class~="bg-amber-100"],
+[class~="bg-amber-100/60"],
+[class~="bg-amber-100/80"],
+[class~="bg-amber-200/80"] {
+  background-color: #3a3025 !important;
+}
+
+[class~="bg-emerald-50"],
+[class~="bg-emerald-50/50"],
+[class~="bg-emerald-50/60"],
+[class~="bg-emerald-50/70"],
+[class~="bg-emerald-100"] {
+  background-color: #20372d !important;
+}
+
+[class~="bg-rose-50"],
+[class~="bg-rose-50/50"],
+[class~="bg-rose-50/60"],
+[class~="bg-rose-50/70"],
+[class~="bg-rose-100"],
+[class~="bg-rose-200/80"] {
+  background-color: #3b292c !important;
+}
+
+[class~="bg-sky-50"],
+[class~="bg-sky-50/50"],
+[class~="bg-sky-50/60"],
+[class~="bg-sky-50/70"],
+[class~="bg-sky-50/80"],
+[class~="bg-sky-100"],
+[class~="bg-sky-200/80"] {
+  background-color: #233542 !important;
+}
+
+[class~="bg-violet-50"],
+[class~="bg-violet-50/50"],
+[class~="bg-violet-50/60"],
+[class~="bg-violet-50/70"],
+[class~="bg-violet-50/80"],
+[class~="bg-violet-100"],
+[class~="bg-violet-200/80"] {
+  background-color: #332b42 !important;
+}
+
+[class~="text-orange-950"],
+[class~="text-amber-950"] {
+  color: #ffd7b0 !important;
+}
+
+[class*="hover:bg-white"]:hover,
+[class*="hover:bg-stone-50"]:hover,
+[class*="hover:bg-stone-100"]:hover,
+[class*="active:bg-stone-100"]:active {
+  background-color: #3a3b3c !important;
+}
+
+[class*="hover:bg-orange-50"]:hover,
+[class*="hover:bg-orange-100"]:hover,
+[class*="hover:bg-orange-200"]:hover {
+  background-color: #493626 !important;
+}
+
+[class*="hover:bg-emerald-50"]:hover,
+[class*="hover:bg-emerald-100"]:hover {
+  background-color: #294737 !important;
+}
+
+[class*="hover:bg-amber-50"]:hover,
+[class*="hover:bg-amber-100"]:hover,
+[class*="hover:bg-amber-200"]:hover {
+  background-color: #493f2b !important;
+}
+
+[class*="hover:bg-rose-50"]:hover {
+  background-color: #503034 !important;
+}
+
+[class*="hover:bg-rose-100"]:hover {
+  background-color: #503034 !important;
+}
+
+[class*="hover:bg-sky-50"]:hover,
+[class*="hover:bg-sky-100"]:hover,
+[class*="hover:bg-sky-200"]:hover {
+  background-color: #2a4050 !important;
+}
+
+[class*="hover:bg-violet-50"]:hover,
+[class*="hover:bg-violet-200"]:hover {
+  background-color: #403652 !important;
+}
+
+[class*="hover:bg-stone-200"]:hover {
+  background-color: var(--app-input) !important;
+}
+
+[class*="border-stone-"],
+[class*="border-white/"],
+[class*="ring-stone-"] {
+  border-color: var(--app-border) !important;
+  --tw-ring-color: var(--app-border) !important;
+}
+
+[class*="divide-stone-"] > :not(:first-child) {
+  border-color: var(--app-border) !important;
+}
+
+[class~="text-stone-950"],
+[class~="text-stone-900"],
+[class~="text-stone-800"] {
+  color: var(--app-text) !important;
+}
+
+[class~="text-stone-700"],
+[class~="text-stone-600"] {
+  color: var(--app-muted) !important;
+}
+
+[class~="text-stone-500"] {
+  color: #9a9da2 !important;
+}
+
+[class~="text-stone-400"],
+[class~="text-stone-300"] {
+  color: #8a8d91 !important;
+}
+
+[class~="text-orange-800"],
+[class~="text-orange-900"],
+[class~="text-orange-700"],
+[class~="text-orange-600"] {
+  color: #ffad66 !important;
+}
+
+[class~="text-amber-900"],
+[class~="text-amber-800"],
+[class~="text-amber-700"],
+[class~="text-amber-600"] {
+  color: #f4cf7a !important;
+}
+
+[class~="text-emerald-900"],
+[class~="text-emerald-800"],
+[class~="text-emerald-700"],
+[class~="text-emerald-600"] {
+  color: #8ed9ad !important;
+}
+
+[class~="text-rose-900"],
+[class~="text-rose-800"],
+[class~="text-rose-700"],
+[class~="text-rose-600"] {
+  color: #ffabb2 !important;
+}
+
+[class~="text-sky-900"],
+[class~="text-sky-800"],
+[class~="text-sky-700"],
+[class~="text-sky-600"] {
+  color: #9bcfff !important;
+}
+
+[class~="text-violet-900"],
+[class~="text-violet-800"],
+[class~="text-violet-700"],
+[class~="text-violet-600"] {
+  color: #c7b2ff !important;
+}
+
+.vietqr-frame {
+  background-color: #fff !important;
+  border-color: #e7e5e4 !important;
 }
 
 button,
@@ -47,7 +282,7 @@ summary {
 
 .thin-scrollbar {
   scrollbar-width: thin;
-  scrollbar-color: #d6d3d1 transparent;
+  scrollbar-color: #4a4d50 transparent;
 }
 
 @keyframes cs-rise {

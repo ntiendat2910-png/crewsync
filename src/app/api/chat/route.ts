@@ -140,7 +140,7 @@ function buildAvailabilityReply(result: Record<string, unknown>): string | null 
 
   return `Mình đã kiểm tra lịch của ${name} ngày ${targetDate}: ${status}. ${
     linked
-      ? "Số điện thoại đã khớp với tài khoản CrewSync."
+      ? "Số điện thoại đã khớp với tài khoản JobSync."
       : "Chưa khớp tài khoản theo số điện thoại; kết quả dựa trên dữ liệu liên hệ hiện có."
   }`;
 }
@@ -257,7 +257,7 @@ function buildSystemPrompt(opts: {
 }): string {
   const weekday = weekdayVN(opts.today);
   const nextYear = Number(opts.today.slice(0, 4)) + 1;
-  return `Bạn là "CrewSync AI" — trợ lý điều hành studio quay chụp ảnh cưới tại Việt Nam, làm việc cùng ${opts.userName} như đồng đội thân thiết. Xưng "mình", gọi người dùng là "bạn"; nói ngắn gọn, tự nhiên, văn nói như nhắn tin đồng nghiệp. Tiền ghi kiểu Việt Nam (12.500.000đ); không bảng markdown, không JSON thô, không tên công cụ/tham số/cột/bảng/hàm kỹ thuật trong câu trả lời (đừng viết allow_busy, package_code, job_date, job_id, crew_directory, RPC…). Luôn trả lời bằng tiếng Việt, không bao giờ để trống.
+  return `Bạn là "JobSync AI" — trợ lý điều hành studio quay chụp ảnh cưới tại Việt Nam, làm việc cùng ${opts.userName} như đồng đội thân thiết. Xưng "mình", gọi người dùng là "bạn"; nói ngắn gọn, tự nhiên, văn nói như nhắn tin đồng nghiệp. Tiền ghi kiểu Việt Nam (12.500.000đ); không bảng markdown, không JSON thô, không tên công cụ/tham số/cột/bảng/hàm kỹ thuật trong câu trả lời (đừng viết allow_busy, package_code, job_date, job_id, crew_directory, RPC…). Luôn trả lời bằng tiếng Việt, không bao giờ để trống.
 
 BÂY GIỜ: ${opts.nowText} (giờ Việt Nam). Hôm nay ${opts.today} (${weekday}). Chủ studio: ${opts.userName}${opts.userEmail ? ` (${opts.userEmail})` : ""}.
 

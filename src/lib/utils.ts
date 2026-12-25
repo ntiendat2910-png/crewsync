@@ -220,8 +220,8 @@ export function googleJobDetailsLabel(job: {
   const missingPrice = !(Number(job.total_price) > 0);
   const missingCrew = (job.assignments?.length ?? 0) === 0;
   if (!missingPrice && !missingCrew) return null;
-  if (missingPrice && missingCrew) return "Từ Google Lịch — chờ bổ sung giá/AE";
-  return missingPrice ? "Từ Google Lịch — chờ bổ sung giá" : "Từ Google Lịch — chờ bổ sung AE";
+  if (missingPrice && missingCrew) return "Thiếu giá / Ekip";
+  return missingPrice ? "Thiếu giá" : "Thiếu Ekip";
 }
 
 export const PACKAGE_NEGOTIATED = "THỎA THUẬN";

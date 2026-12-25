@@ -89,7 +89,7 @@ export function PaymentBadge({ status, className }: { status: string | null | un
   const paid = (status ?? "").trim() === "Đã trả";
   return (
     <Badge tone={paid ? "emerald" : "amber"} icon={paid ? CheckCircle2 : Clock} className={className}>
-      {paid ? "Đã trả" : "Chưa trả"}
+      {paid ? "Đã trả" : "Chưa chuyển công"}
     </Badge>
   );
 }

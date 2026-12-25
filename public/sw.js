@@ -1,6 +1,6 @@
 /* CrewSync service worker: app-shell cache, never caches API or third-party calls */
-const CACHE = 'crewsync-shell-v2';
-const SHELL = ['/', '/manifest.json', '/icons/icon-192.png', '/icons/icon-512.png'];
+const CACHE = 'jobsync-shell-v3';
+const SHELL = ['/', '/manifest.json', '/logo.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -49,6 +49,7 @@ self.addEventListener('fetch', (event) => {
   const isStatic =
     url.pathname.startsWith('/_next/static/') ||
     url.pathname.startsWith('/icons/') ||
+    url.pathname === '/logo.png' ||
     url.pathname === '/manifest.json';
   if (!isStatic) return;
 

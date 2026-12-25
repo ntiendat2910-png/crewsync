@@ -140,7 +140,7 @@ export default function CrewGoogleSheetPanel({
             <FileSpreadsheet size={17} className="text-emerald-700" /> Kết nối Google Sheet
           </h3>
           <p className="mt-1 text-xs leading-relaxed text-stone-500">
-            Đồng bộ hai chiều danh bạ AE theo crew_id; có thể nhập tay bằng SĐT.
+            Đồng bộ danh bạ Ekip hai chiều; có thể nhập thông tin bằng số điện thoại.
           </p>
         </div>
         <button
