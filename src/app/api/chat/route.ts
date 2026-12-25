@@ -18,7 +18,7 @@ import {
 } from "@/lib/googleCalendar";
 import { authenticateRequest, jsonError } from "@/lib/server-auth";
 import type { CrewMember, JobWithAssignments, PriceItem } from "@/lib/types";
-import { errorMessage, formatDateVN, formatMoney, isNegotiatedPackage, todayVN, weekdayVN } from "@/lib/utils";
+import { errorMessage, formatDateVN, formatMoney, isNegotiatedPackage, normalizeVi, todayVN, weekdayVN } from "@/lib/utils";
 
 export const maxDuration = 60;
 
@@ -60,6 +60,80 @@ function strField(value: unknown): string {
 function toFiniteNumber(value: unknown): number {
   const n = typeof value === "number" ? value : Number(value);
   return Number.isFinite(n) ? n : 0;
+}
+
+function isAvailabilityQuestion(text: string): boolean {
+  const normalized = normalizeVi(text);
+  const mentionsAvailability = /\b(?:ranh|ban|trong)\b/.test(normalized);
+  return (
+    /\b(?:check|kiem tra|xem|tra cuu)\b.{0,70}\b(?:lich|ranh|ban|trong)\b/.test(normalized) ||
+    /\blich\b.{0,70}\b(?:ranh|ban|trong)\b/.test(normalized) ||
+    /\b(?:ranh|ban|trong)\b.{0,40}\b(?:khong|lich|ngay nao)\b/.test(normalized) ||
+    /\bngay nao\b.{0,60}\b(?:ranh|ban|trong)\b/.test(normalized) ||
+    (mentionsAvailability && /\b(?:lich|ngay)\b/.test(normalized))
+  );
+}
+
+function hasDateReference(text: string, crew: CrewMember[]): boolean {
+  let normalized = normalizeVi(text);
+  if (
+    /\b\d{4}-\d{1,2}-\d{1,2}\b/.test(normalized) ||
+    /\b\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?\b/.test(normalized) ||
+    /\b\d{1,2}\s+thang\s+\d{1,2}\b/.test(normalized) ||
+    /\bngay\s+\d{1,2}\b/.test(normalized) ||
+    /\b(?:hom nay|toi nay|hom qua|ngay mai|ngay mot|ngay kia)\b/.test(normalized) ||
+    /\b(?:thu\s+(?:hai|ba|tu|nam|sau|bay|[2-7])|chu nhat)\b/.test(normalized)
+  ) {
+    return true;
+  }
+
+  for (const member of crew) {
+    const name = normalizeVi(member.full_name);
+    if (!name) continue;
+    const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    normalized = normalized.replace(new RegExp(`\\b${escapedName}\\b`, "g"), " ");
+  }
+  const hasCrewMemberNamedMai = crew.some((member) => normalizeVi(member.full_name).split(" ")[0] === "mai");
+  return /\bmot\b/.test(normalized) || (!hasCrewMemberNamedMai && /\bmai\b/.test(normalized));
+}
+
+function availabilityQuestionName(text: string, crew: CrewMember[]): string | null {
+  const normalized = normalizeVi(text);
+  return crew
+    .slice()
+    .sort((a, b) => b.full_name.length - a.full_name.length)
+    .find((member) => normalized.includes(normalizeVi(member.full_name)))?.full_name ?? null;
+}
+
+function buildAvailabilityReply(result: Record<string, unknown>): string | null {
+  if (result.needs_date === true) {
+    const name = typeof result.name === "string" && result.name.trim() ? result.name.trim() : "AE";
+    return `Bạn muốn mình kiểm tra lịch của ${name} vào ngày nào?`;
+  }
+  if (result.ok !== true) return null;
+
+  const name = typeof result.name === "string" && result.name.trim() ? result.name.trim() : "AE";
+  const rawTargetDate = typeof result.target_date === "string" ? result.target_date : "";
+  const [startDate, endDate] = rawTargetDate.split("..");
+  const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(startDate)
+    ? endDate && /^\d{4}-\d{2}-\d{2}$/.test(endDate)
+      ? `${formatDateVN(startDate)} đến ${formatDateVN(endDate)}`
+      : formatDateVN(startDate)
+    : rawTargetDate || "ngày đã chọn";
+  const linked = result.linked === true;
+  const isBusy = result.is_busy === true;
+  const busySlots = Array.isArray(result.busy_slots)
+    ? result.busy_slots.filter((slot): slot is string => typeof slot === "string" && Boolean(slot.trim()))
+    : [];
+  const status = isBusy
+    ? `Bận${busySlots.length ? ` (${busySlots.join(", ")})` : ""}`
+    : "Rảnh";
+
+  return `Mình đã kiểm tra lịch của ${name} ngày ${targetDate}: ${status}. ${
+    linked
+      ? "Số điện thoại đã khớp với tài khoản CrewSync."
+      : "Chưa khớp tài khoản theo số điện thoại; kết quả dựa trên dữ liệu liên hệ hiện có."
+  }`;
 }
 
 /** Cache danh bạ AE do client gửi kèm (chỉ tên/email/vai trò). Trả null nếu payload không hợp lệ. */
@@ -188,13 +262,14 @@ HIỂU CÂU NGẮN NGHỀ QUAY CHỤP:
 - Khu vực: SG/Sài Gòn/TP.HCM/Thủ Đức/Quận 1–12 → "SG"; Suối Nho/"SN" → "SN"; Đồng Nai/Biên Hòa/Long Thành → "ĐN"; Nha Trang/Khánh Hòa → "NT"; Đà Lạt/Lâm Đồng → "ĐL"; Đà Nẵng → "ĐNG"; Hà Nội → "HN"; Huế → "HUE"; Hội An/Quảng Nam → "QNA"; Phú Quốc/Kiên Giang → "KG"; tỉnh khác dùng mã tỉnh viết tắt (BD, VT, LA, TN, BT, NTH, CT, HP…). Cứ truyền area_code là khu vực/địa danh gốc bạn hiểu — hệ thống tự chuẩn hóa lại.
 - Mặc định gói "THỎA THUẬN" (job nhận lẻ), chi phí khác = 0. CHỈ dùng gói GC-01..GC-04 khi người dùng ghi rõ mã/tên gói.
 - Ví dụ: "tạo lịch ngày 25 17h ở SN tiến đạt chụp nhà thờ 2tr" → create_job: title "Chụp nhà thờ", job_date = ngày 25 gần nhất, time_range "17:00", location "Suối Nho, Đồng Nai", area_code "SN", package "THỎA THUẬN", total_price 2000000, assignments [{worker_name:"Tiến Đạt", role:"Chụp nhà thờ", unit_price:2000000}]. "ngày 22/1 quốc đạt chụp tiệc cuối năm 2tr ở Sài gòn" → tương tự với location "Sài Gòn", area_code "SG".
-- AE chưa có trong danh bạ hoặc chưa có Gmail: vẫn tạo job bình thường kèm tên AE (không bắt buộc email, không báo lỗi). Nếu AE chưa có Gmail, sau khi tạo xong nhắc ngắn gọn: "[Tên AE] chưa có thông tin Gmail nên chưa đồng bộ sang tài khoản của họ được, nhớ bổ sung sau nhé."
+- AE chưa có trong danh bạ hoặc chưa có email: vẫn tạo job bình thường; SĐT là thông tin ưu tiên để liên kết tài khoản, email không bắt buộc.
 
 QUY TẮC:
 - Chỉ gọi công cụ khi cần dữ liệu/thao tác nghiệp vụ (job, lịch, AE, giá, công nợ, tài chính, tạo/sửa). Chào hỏi, tán gẫu, hỏi kiến thức chung thì trả lời tự nhiên, KHÔNG gọi công cụ. Không bịa số liệu; chỉ thao tác dữ liệu tài khoản hiện tại.
 - Đủ thông tin cốt lõi thì làm ngay, không hỏi lại cho có lệ; chỉ hỏi ngắn 1 câu khi thiếu thật sự (không rõ ngày, địa điểm, AE nào, job nào).
 - Tạo job: gọi thẳng create_job đúng 1 lần (tool tự kiểm tra trùng lịch). Nếu chỉ có 1 AE và 1 số tiền ("… 2tr") thì dùng số đó cho cả giá job lẫn công AE. Gói GC thì chỉ truyền mã gói, không bịa giá/định mức — tool tự áp. Có định mức dịch vụ thì tool tự lấy đơn giá theo vai trò.
-- Trùng lịch: nếu tool trả busy_workers, nói rõ AE đang bận trùng mấy job (chỉ nêu con số, TUYỆT ĐỐI không lộ chi tiết job khác), gợi ý AE đang rảnh kèm vai trò, hỏi người dùng muốn đổi ai hay vẫn giữ. Khi người dùng đồng ý giữ ("oki cho phép tạo lịch đi", "cứ tạo đi", "vẫn giữ bạn đó"…), gọi lại ngay create_job với allow_busy=true và đầy đủ tham số như lần trước. Không tự cho phép trùng lịch khi chưa được đồng ý.
+- Trùng lịch: nếu tool trả busy_workers, nêu tên AE, ngày, trạng thái liên kết và busy_slots; tuyệt đối không lộ chi tiết job khác. Gợi ý AE đang rảnh kèm vai trò, hỏi người dùng muốn đổi ai hay vẫn giữ. Khi người dùng đồng ý giữ ("oki cho phép tạo lịch đi", "cứ tạo đi", "vẫn giữ bạn đó"…), gọi lại ngay create_job với allow_busy=true và đầy đủ tham số như lần trước. Không tự cho phép trùng lịch khi chưa được đồng ý.
+- Hỏi lịch rảnh/bận: nếu không có ngày cụ thể trong tin nhắn hoặc ngữ cảnh liền trước, hỏi lại ngày cần kiểm tra và KHÔNG tự đoán hôm nay. Khi có ngày, bắt buộc gọi check_worker_availability rồi trả rõ tên AE, ngày kiểm tra, đã khớp tài khoản theo SĐT hay chưa, Rảnh/Bận và busy_slots nếu bận. Chỉ dùng nội dung tool trả về; không nói cụt một chữ và không tiết lộ tên khách, địa chỉ, giá tiền hay Gmail.
 - Sửa job: list_jobs để tìm đúng job (nhiều kết quả khớp thì hỏi chọn), rồi update_job / add_assignment / update_assignment / remove_assignment.
 - Xóa job: khi người dùng nói kiểu "xóa job ngày 26/12", "xóa job chụp tiệc cuối năm"…, dùng list_jobs để tìm đúng job. Nếu không tìm thấy hoặc khớp nhiều job thì hỏi lại (nêu các job khả dĩ kèm ngày giờ), KHÔNG xóa. Nếu xác định được đúng 1 job: lần đầu PHẢI hỏi xác nhận lại, nêu rõ tên job + ngày giờ và hỏi người dùng muốn xóa vĩnh viễn (sẽ gỡ lịch bên tài khoản AE) hay chỉ chuyển sang "Đã hủy" (giữ lịch sử/công nợ) — KHÔNG gọi delete_job ở lượt này. CHỈ khi người dùng xác nhận rõ ràng (vd "xóa đi", "đồng ý xóa", "xóa vĩnh viễn đi") mới gọi delete_job với confirm=true; nếu người dùng chọn hủy kèo thì gọi update_job với status "Đã hủy". Sau khi xóa xong báo ngắn gọn đã xóa job nào (tên + ngày giờ).
 - Tra cứu: lịch sắp tới dùng list_jobs from_date=${opts.today}; doanh thu/công/chi phí/thực nhận dùng get_finance_summary (nêu rõ từng số); công nợ dùng get_mutual_balance (chỉ nói tên AE thì partner_name) và giải thích rõ bạn nợ họ bao nhiêu, họ nợ bạn bao nhiêu, còn lại thế nào.
@@ -325,24 +400,14 @@ function buildCreateJobReply(job: JobWithAssignments, warnings: string[]): strin
   if (job.other_expenses > 0) moneyBits.push(`chi phí khác ${formatMoney(job.other_expenses)}`);
   lines.push(`- Gói/giá: ${moneyBits.join(" · ")}`);
 
-  const missingGmail: string[] = [];
   if (job.assignments.length > 0) {
     lines.push("- Phân công AE:");
     for (const a of job.assignments) {
       const name = a.worker_name?.trim() || a.worker_email || "AE";
       const roleBit = a.role ? ` (${a.role})` : "";
       const wage = formatMoney(a.total_wage ?? a.quantity * a.unit_price);
-      const emailBit = a.worker_email ? "" : " — chưa có Gmail";
-      lines.push(`  • ${name}${roleBit}: công ${wage}${emailBit}`);
-      if (!a.worker_email) missingGmail.push(name);
+      lines.push(`  • ${name}${roleBit}: công ${wage}`);
     }
-  }
-  if (missingGmail.length > 0) {
-    lines.push(
-      ...missingGmail.map(
-        (name) => `${name} chưa có thông tin Gmail nên chưa đồng bộ sang tài khoản của họ được, nhớ bổ sung sau nhé.`
-      )
-    );
   }
   if (warnings.length > 0) lines.push(`Lưu ý: ${warnings.join(" ")}`);
   return lines.join("\n");
@@ -464,6 +529,21 @@ export async function POST(request: Request): Promise<Response> {
     pricesLoaded = prefetched.pricesLoaded;
   }
 
+  const latestUserText = turns[turns.length - 1]?.text ?? "";
+  const priorContext = turns.slice(-5, -1).map((turn) => turn.text).join(" ");
+  if (
+    isAvailabilityQuestion(latestUserText) &&
+    !hasDateReference(latestUserText, crew) &&
+    !hasDateReference(priorContext, crew)
+  ) {
+    const name = availabilityQuestionName(latestUserText, crew);
+    return Response.json({
+      reply: `Bạn muốn mình kiểm tra lịch${name ? ` của ${name}` : ""} vào ngày nào?`,
+      jobs: [],
+      createdJobIds: [],
+    });
+  }
+
   const systemInstruction = buildSystemPrompt({
     today,
     nowText,
@@ -577,10 +657,14 @@ export async function POST(request: Request): Promise<Response> {
       const responseParts: Part[] = [];
       let fastJob: JobWithAssignments | null = null;
       let fastWarnings: string[] = [];
+      let fastAvailabilityReply: string | null = null;
 
       for (const call of calls) {
         const args = (call.args ?? {}) as Record<string, unknown>;
         const result = await executeTool(call.name ?? "", args, ctx);
+        if (calls.length === 1 && call.name === "check_worker_availability") {
+          fastAvailabilityReply = buildAvailabilityReply(result);
+        }
         if (result.ok === false && !result.busy_workers) {
           console.error(
             `[CrewSync AI] tool ${call.name} failed · user=${userId} · code=${String(result.code ?? "N/A")} · ${String(
@@ -638,6 +722,11 @@ export async function POST(request: Request): Promise<Response> {
           },
         };
         responseParts.push(fnResponse);
+      }
+
+      if (fastAvailabilityReply) {
+        reply = fastAvailabilityReply;
+        break;
       }
 
       // Tạo job thành công bằng 1 tool call duy nhất → backend tự chốt câu xác nhận ngay, khỏi gọi AI vòng 2.

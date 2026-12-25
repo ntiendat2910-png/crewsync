@@ -305,7 +305,7 @@ export default function EditJobModal({ job = null, initialDate, onClose, onSaved
       const res = await checkAvailability(getSupabase(), email || null, phone, start, end, job?.id ?? null);
       updateRow(rowKey, {
         checking: false,
-        conflict: res.isBusy ? res.conflictCount || 1 : 0,
+        conflict: res.isBusy ? 1 : 0,
         availabilityError: null,
       });
     } catch (e) {
@@ -1122,7 +1122,7 @@ export default function EditJobModal({ job = null, initialDate, onClose, onSaved
                         <p className="flex items-start gap-1.5 rounded-xl bg-amber-100/80 px-2.5 py-2 text-xs font-semibold leading-snug text-amber-900 ring-1 ring-inset ring-amber-200">
                           <AlertTriangle size={14} className="mt-0.5 shrink-0" />
                           <span>
-                            AE đã bận {r.conflict} job khác trùng lịch. Bạn vẫn có thể lưu nếu đã sắp xếp được với AE.
+                            AE bận trùng lịch trong khoảng thời gian này. Bạn vẫn có thể lưu nếu đã sắp xếp được với AE.
                           </span>
                         </p>
                       ) : null}
@@ -1133,7 +1133,7 @@ export default function EditJobModal({ job = null, initialDate, onClose, onSaved
             )}
 
             <p className="text-[11px] leading-relaxed text-stone-500">
-              Hệ thống tự kiểm tra trùng lịch bằng số điện thoại hoặc email — chỉ hiển thị riêng cho bạn, AE không thấy thông tin job khác.
+              Hệ thống ưu tiên kiểm tra theo số điện thoại chuẩn hóa, chỉ dùng email dự phòng — AE không thấy thông tin job khác.
               Chọn AE khớp danh bạ để tự điền vai trò và đơn giá theo bảng giá dịch vụ.
             </p>
 

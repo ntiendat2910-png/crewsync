@@ -495,6 +495,8 @@ export default function AiChatTab({ onEditJob, toast }: AiChatTabProps) {
       const crewCache = crew.map((c) => ({
         full_name: c.full_name,
         email: c.email,
+        phone: c.phone,
+        phone_normalized: c.phone_normalized,
         main_role: c.main_role,
       }));
       const priceCache = prices.map((p) => ({

@@ -40,7 +40,7 @@ export const toolDeclarations: FunctionDeclaration[] = [
   {
     name: "check_worker_availability",
     description:
-      "Kiểm tra chéo lịch của AE theo số điện thoại chuẩn hóa trước, email chỉ làm phương án dự phòng. Chỉ trả lời Rảnh hoặc Bận, không tiết lộ chi tiết hay số lượng job khác.",
+      "BẮT BUỘC gọi khi người dùng hỏi lịch rảnh/bận và đã nêu ngày. Dùng SĐT chuẩn hóa trước email dự phòng. Kết quả có tên AE, ngày, trạng thái tài khoản đã liên kết hay chưa, Rảnh/Bận và các khung giờ bận; không trả thông tin chi tiết job.",
     parametersJsonSchema: {
       type: "object",
       properties: {
@@ -491,7 +491,7 @@ async function hydrateJobs(ctx: ToolContext, jobRows: Record<string, unknown>[])
 }
 
 const BUSY_GUIDANCE =
-  "Chưa thực hiện vì AE đang bận trùng lịch. Hãy báo cho người dùng biết AE bận (chỉ nêu số job trùng trong conflict_count, KHÔNG bịa hay tiết lộ chi tiết job khác), gợi ý các AE rảnh trong suggestions, và hỏi người dùng muốn chọn ai hoặc có muốn giữ AE bận không (nếu giữ, gọi lại tool với allow_busy=true).";
+  "Chưa thực hiện vì AE bận. Chỉ nêu tên, trạng thái liên kết, ngày và các khung giờ có trong busy_slots; tuyệt đối không suy đoán hoặc tiết lộ tên khách, địa chỉ, giá tiền hay chi tiết job. Gợi ý AE rảnh trong suggestions và hỏi người dùng muốn chọn ai hoặc có muốn giữ AE đang bận không.";
 
 /* ------------------------------------------------------------------ */
 /* Tool implementations                                                */
@@ -517,24 +517,31 @@ async function toolCheckAvailability(args: Record<string, unknown>, ctx: ToolCon
   const email = str(args.email)?.toLowerCase() ?? null;
   const inputPhone = normalizePhone(str(args.phone));
   const name = str(args.name);
-  const start = toISODate(args.start_date);
-  if (!start) return { ok: false, error: "Cần start_date (YYYY-MM-DD)." };
-  const endRaw = toISODate(args.end_date);
-  const end = endRaw && endRaw >= start ? endRaw : start;
   const crew = await getCrew(ctx);
   const member =
-    crew.find((c) => inputPhone && (c.phone_normalized === inputPhone || normalizePhone(c.phone) === inputPhone)) ??
+    crew.find(
+      (c) =>
+        inputPhone &&
+        (normalizePhone(c.phone_normalized) === inputPhone || normalizePhone(c.phone) === inputPhone)
+    ) ??
     (name ? crew.find((c) => normalizeVi(c.full_name) === normalizeVi(name)) : undefined) ??
     (email ? crew.find((c) => c.email?.toLowerCase() === email) : undefined) ??
     null;
   const phone = inputPhone ?? normalizePhone(member?.phone);
+  const workerName = member?.full_name ?? name ?? "AE";
+  const start = toISODate(args.start_date);
+  if (!start) return { ok: true, needs_date: true, name: workerName };
+  const endRaw = toISODate(args.end_date);
+  const end = endRaw && endRaw >= start ? endRaw : start;
   if (!phone && !email) return { ok: false, error: "Cần tên AE trong danh bạ, số điện thoại hoặc email để kiểm tra lịch." };
   const av = await checkAvailability(ctx.supabase, email, phone, start, end);
   return {
     ok: true,
-    status: av.isBusy ? "Bận" : "Rảnh",
+    name: workerName,
+    linked: av.linked,
     is_busy: av.isBusy,
-    note: "Chỉ trả lời trạng thái Rảnh hoặc Bận; không tiết lộ thông tin các job khác.",
+    target_date: av.targetDate,
+    busy_slots: av.busySlots,
   };
 }
 
@@ -811,7 +818,13 @@ async function toolCreateJob(args: Record<string, unknown>, ctx: ToolContext) {
           const av = await checkAvailability(ctx.supabase, p.worker_email, p.worker_phone, rangeStart, rangeEnd);
           if (av.isBusy) {
             return {
-              busy: { name: p.worker_name, email: p.worker_email ?? "", phone: p.worker_phone, conflict_count: av.conflictCount },
+              busy: {
+                name: p.worker_name,
+                phone: p.worker_phone,
+                linked: av.linked,
+                target_date: av.targetDate,
+                busy_slots: av.busySlots,
+              },
               warn: null as string | null,
             };
           }
@@ -821,7 +834,13 @@ async function toolCreateJob(args: Record<string, unknown>, ctx: ToolContext) {
         }
       })
     );
-    const busy: Array<{ name: string; email: string; phone: string | null; conflict_count: number }> = [];
+    const busy: Array<{
+      name: string;
+      phone: string | null;
+      linked: boolean;
+      target_date: string;
+      busy_slots: string[];
+    }> = [];
     for (const c of checks) {
       if (c.warn) warnings.push(c.warn);
       if (c.busy) busy.push(c.busy);
@@ -829,7 +848,7 @@ async function toolCreateJob(args: Record<string, unknown>, ctx: ToolContext) {
     if (busy.length > 0) {
       const suggestions = await suggestAlternates(
         ctx,
-        busy.map((b) => ({ email: b.email || null, phone: b.phone })),
+        busy.map((b) => ({ email: null, phone: b.phone })),
         rangeStart,
         rangeEnd
       );
@@ -1191,7 +1210,13 @@ async function toolAddAssignment(args: Record<string, unknown>, ctx: ToolContext
         const suggestions = await suggestAlternates(ctx, [{ email: worker.worker_email, phone: worker.worker_phone }], rangeStart, rangeEnd);
         return {
           ok: false,
-          busy_workers: [{ name: worker.worker_name, email: worker.worker_email, phone: worker.worker_phone, conflict_count: av.conflictCount }],
+          busy_workers: [{
+            name: worker.worker_name,
+            phone: worker.worker_phone,
+            linked: av.linked,
+            target_date: av.targetDate,
+            busy_slots: av.busySlots,
+          }],
           suggestions,
           message: BUSY_GUIDANCE,
         };
@@ -1326,7 +1351,13 @@ async function toolUpdateAssignment(args: Record<string, unknown>, ctx: ToolCont
             const suggestions = await suggestAlternates(ctx, [{ email: worker.worker_email, phone: worker.worker_phone }], start, end);
             return {
               ok: false,
-              busy_workers: [{ name: worker.worker_name, email: worker.worker_email, phone: worker.worker_phone, conflict_count: av.conflictCount }],
+              busy_workers: [{
+                name: worker.worker_name,
+                phone: worker.worker_phone,
+                linked: av.linked,
+                target_date: av.targetDate,
+                busy_slots: av.busySlots,
+              }],
               suggestions,
               message: BUSY_GUIDANCE,
             };

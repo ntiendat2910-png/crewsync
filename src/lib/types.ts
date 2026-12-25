@@ -162,6 +162,8 @@ export interface MutualBalance {
 }
 
 export interface AvailabilityResult {
+  linked: boolean;
   isBusy: boolean;
-  conflictCount: number;
+  targetDate: string;
+  busySlots: string[];
 }

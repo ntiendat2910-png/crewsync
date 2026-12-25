@@ -281,9 +281,36 @@ export async function checkAvailability(
   });
   if (error) throw dbError("RPC_AVAILABILITY", "rpc check_worker_availability_by_contact", error);
   const row = firstRow(data);
-  const conflictCount = toNumber(pick(row, ["conflict_count", "conflicts", "count"]));
-  const isBusyRaw = pick(row, ["is_busy", "busy"]);
-  return { isBusy: isBusyRaw !== undefined ? toBool(isBusyRaw) : conflictCount > 0, conflictCount };
+  if (
+    typeof row.linked !== "boolean" ||
+    typeof row.is_busy !== "boolean" ||
+    typeof row.target_date !== "string" ||
+    !Array.isArray(row.busy_slots) ||
+    row.busy_slots.some((slot) => typeof slot !== "string")
+  ) {
+    throw new DbError(
+      "RPC_AVAILABILITY_SHAPE",
+      "RPC kiểm tra lịch trả dữ liệu không đúng cấu trúc. Hãy chạy migration phone-first mới trên Supabase."
+    );
+  }
+  return {
+    linked: row.linked,
+    isBusy: row.is_busy,
+    targetDate: row.target_date,
+    busySlots: row.busy_slots as string[],
+  };
+}
+
+export async function fetchCrewAccountLinks(supabase: SupabaseClient): Promise<Map<string, boolean>> {
+  const { data, error } = await supabase.rpc("get_crew_account_links");
+  if (error) throw dbError("RPC_CREW_ACCOUNT_LINKS", "rpc get_crew_account_links", error);
+  const rows = Array.isArray(data) ? (data as Record<string, unknown>[]) : [];
+  const links = new Map<string, boolean>();
+  for (const row of rows) {
+    const crewId = String(row.crew_id ?? "");
+    if (crewId) links.set(crewId, row.linked === true);
+  }
+  return links;
 }
 
 export async function fetchMutualBalance(
