@@ -76,3 +76,9 @@ Các API route (đều xác thực Supabase `Authorization: Bearer <access_token
 - `GET/POST /api/google-calendar/renew-watch` — gia hạn kênh webhook sắp hết hạn.
 - `POST /api/google-sheets` — lưu cấu hình, tạo Sheet mẫu và đồng bộ danh bạ AE.
 
+## VietQR và đồng bộ hồ sơ AE
+
+Chạy migration `supabase/migrations/20261231_linked_profile_sync_vietqr_lookup.sql` trên Supabase để bổ sung khu vực hoạt động cho Danh bạ AE và bật RPC đồng bộ hồ sơ theo SĐT. RPC chỉ trả các trường hồ sơ công khai an toàn cho chủ job khi AE đã có trong Danh bạ AE hoặc một phân công của chủ job; email và dữ liệu riêng tư không được trả về.
+
+Tra cứu xác thực STK VietQR là tùy chọn. Để bật, cấu hình `VIETQR_CLIENT_ID` và `VIETQR_API_KEY` phía server trong `.env.local` hoặc môi trường triển khai. Không thêm tiền tố `NEXT_PUBLIC_` và không gửi các khóa này về trình duyệt. Khi chưa cấu hình, ứng dụng vẫn kiểm tra định dạng STK và tạo QR miễn phí để người dùng quét đối chiếu bằng ứng dụng ngân hàng.
+

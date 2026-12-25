@@ -24,10 +24,24 @@ export interface CrewMember {
   phone_normalized: string | null;
   main_role: string | null;
   main_roles: string[];
+  working_area: string | null;
   notes: string | null;
   bank_name: string | null;
   bank_account_number: string | null;
   bank_account_name: string | null;
+  linked_profile?: LinkedProfileInfo | null;
+}
+
+export interface LinkedProfileInfo {
+  linked: boolean;
+  phone_normalized: string;
+  full_name: string | null;
+  main_role: string | null;
+  working_area: string | null;
+  bank_name: string | null;
+  bank_account_number: string | null;
+  bank_account_name: string | null;
+  updated_at: string | null;
 }
 
 export interface CrewPaymentInfo {

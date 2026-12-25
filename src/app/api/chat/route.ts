@@ -163,6 +163,7 @@ function parseCrewCache(input: unknown, userId: string): CrewMember[] | null {
       phone_normalized: strField(r.phone_normalized) || null,
       main_role: strField(r.main_role) || strField(r.role) || null,
       main_roles: Array.isArray(r.main_roles) ? r.main_roles.filter((role): role is string => typeof role === "string") : [],
+      working_area: null,
       notes: null,
       bank_name: null,
       bank_account_number: null,

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Check, ChevronDown, Copy, Download, LockKeyhole, MapPin, Phone, User, Wallet } from "lucide-react";
+import { Check, ChevronDown, LockKeyhole, MapPin, Phone, User, Wallet } from "lucide-react";
 import { isProfilePhoneAvailable } from "@/lib/db";
 import type { ScheduleVisibility } from "@/lib/types";
 import { getSupabase } from "@/lib/supabase";
@@ -12,11 +12,11 @@ import {
   PROFILE_PHONE_CONFLICT_MESSAGE,
   translateAuthError,
   cn,
-  copyToClipboard,
 } from "@/lib/utils";
 import { btnPrimary, btnSecondary, inputCls, labelCls, Modal, Spinner } from "./ui";
 import { useCrewData } from "./CrewDataProvider";
-import { VIETNAM_BANKS, createVietQRImageUrl, normalizeVietnamBankCode } from "@/lib/vietqr";
+import BankAccountEditor from "./BankAccountEditor";
+import { normalizeVietnamBankCode, validateBankAccountNumber } from "@/lib/vietqr";
 
 const ROLE_SUGGESTIONS = ["Quay chính", "Chụp chính", "Quay phụ", "Chụp phụ", "Flycam", "Makeup", "Edit", "Livestream"];
 
@@ -65,12 +65,6 @@ export default function ProfileSettingsModal({
   const [confirmPassword, setConfirmPassword] = useState("");
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [passwordBusy, setPasswordBusy] = useState(false);
-  const previewQrUrl = createVietQRImageUrl({
-    bankName,
-    accountNumber: bankAccountNumber,
-    accountName: bankAccountName,
-  });
-
   const handleSave = async () => {
     if (busy) return;
     const cleanName = fullName.trim();
@@ -80,6 +74,14 @@ export default function ProfileSettingsModal({
     }
     if (phone.trim() && !normalizePhone(phone)) {
       setError("Số điện thoại không hợp lệ. Hãy nhập số điện thoại gồm chữ số.");
+      return;
+    }
+    if (bankAccountNumber.trim() && validateBankAccountNumber(bankAccountNumber)) {
+      setError(validateBankAccountNumber(bankAccountNumber));
+      return;
+    }
+    if (bankAccountNumber.trim() && !normalizeVietnamBankCode(bankName)) {
+      setError("Hãy chọn ngân hàng trong danh sách để lưu thông tin VietQR.");
       return;
     }
 
@@ -99,7 +101,7 @@ export default function ProfileSettingsModal({
           phone_normalized: normalized,
           main_role: mainRole.trim() || null,
           working_area: workingArea.trim() || null,
-          bank_name: bankName.trim() || null,
+          bank_name: normalizeVietnamBankCode(bankName),
           bank_account_number: bankAccountNumber.trim() || null,
           bank_account_name: bankAccountName.trim() || null,
           schedule_visibility: scheduleVisibility,
@@ -250,88 +252,15 @@ export default function ProfileSettingsModal({
               <p className="mb-2 flex items-center gap-1.5 text-xs font-bold text-stone-700">
                 <Wallet size={14} className="text-orange-600" /> Thông tin nhận tiền công <span className="font-normal text-stone-400">(không bắt buộc)</span>
               </p>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div>
-                  <label className={labelCls} htmlFor="profile-bank-name">Ngân hàng</label>
-                  <select
-                    id="profile-bank-name"
-                    className={inputCls}
-                    value={bankName}
-                    onChange={(event) => setBankName(event.target.value)}
-                  >
-                    <option value="">Chọn ngân hàng</option>
-                    {bankName && !VIETNAM_BANKS.some((bank) => bank.code === bankName) ? (
-                      <option value={bankName}>{bankName} (đang lưu)</option>
-                    ) : null}
-                    {VIETNAM_BANKS.map((bank) => (
-                      <option key={bank.code} value={bank.code}>{bank.code} · {bank.shortName}</option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className={labelCls} htmlFor="profile-bank-account-number">Số tài khoản</label>
-                  <input
-                    id="profile-bank-account-number"
-                    autoComplete="off"
-                    className={inputCls}
-                    value={bankAccountNumber}
-                    onChange={(event) => setBankAccountNumber(event.target.value)}
-                    placeholder="Nhập số tài khoản"
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <label className={labelCls} htmlFor="profile-bank-account-name">Tên chủ tài khoản</label>
-                  <input
-                    id="profile-bank-account-name"
-                    autoComplete="off"
-                    className={inputCls}
-                    value={bankAccountName}
-                    onChange={(event) => setBankAccountName(event.target.value)}
-                    placeholder="Tên in trên tài khoản ngân hàng"
-                  />
-                </div>
-              </div>
-              {bankName && bankAccountNumber.trim() ? (
-                <div className="mt-3 flex flex-col items-center gap-3 rounded-xl bg-stone-50 p-3 ring-1 ring-inset ring-stone-200 sm:flex-row sm:items-start">
-                  <div
-                    role="img"
-                    aria-label="Xem trước mã QR VietQR cá nhân"
-                    className="h-40 w-40 shrink-0 rounded-lg bg-white bg-contain bg-center bg-no-repeat ring-1 ring-stone-200"
-                    style={previewQrUrl ? { backgroundImage: `url("${previewQrUrl}")` } : undefined}
-                  />
-                  <div className="min-w-0 flex-1 text-center sm:text-left">
-                    <p className="text-sm font-bold text-stone-800">QR nhận tiền công cá nhân</p>
-                    <p className="mt-1 text-xs leading-relaxed text-stone-500">
-                      QR xem trước không điền sẵn số tiền. Kiểm tra đúng ngân hàng và STK trước khi lưu.
-                    </p>
-                    {previewQrUrl ? (
-                      <div className="mt-2 flex flex-wrap justify-center gap-2 sm:justify-start">
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const copied = await copyToClipboard(bankAccountNumber.replace(/\D/g, ""));
-                            toast(copied ? "Đã copy số tài khoản." : "Không copy được số tài khoản.", copied ? "ok" : "err");
-                          }}
-                          className={cn(btnSecondary, "h-9 px-3")}
-                        >
-                          <Copy size={14} /> Copy STK
-                        </button>
-                        <a
-                          href={previewQrUrl}
-                          download={`vietqr-${bankAccountNumber.replace(/\D/g, "")}.png`}
-                          className={cn(btnSecondary, "h-9 px-3")}
-                        >
-                          <Download size={14} /> Tải ảnh QR
-                        </a>
-                      </div>
-                    ) : (
-                      <p className="mt-2 text-xs font-semibold text-amber-700">
-                        Chọn ngân hàng trong danh sách để tạo mã QR.
-                      </p>
-                    )}
-                  </div>
-                </div>
-              ) : null}
+              <BankAccountEditor
+                idPrefix="profile-bank"
+                bankName={bankName}
+                accountNumber={bankAccountNumber}
+                accountName={bankAccountName}
+                onBankNameChange={setBankName}
+                onAccountNumberChange={setBankAccountNumber}
+                onAccountNameChange={setBankAccountName}
+              />
             </div>
           </div>
 

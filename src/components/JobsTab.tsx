@@ -38,6 +38,7 @@ import { Avatar, Badge, btnPrimary, btnSecondary, btnSoft, EmptyState, JobStatus
 import {
   deleteDeclinedAssignment,
   fetchCrewPaymentInfo,
+  fetchLinkedProfilesByPhones,
   fetchMyAssignedJobs,
   fetchMyAssignmentResponses,
   mapAssignmentRow,
@@ -56,6 +57,7 @@ import type {
   CalendarAssignedJob,
   CrewMember,
   CrewPaymentInfo,
+  LinkedProfileInfo,
   JobPaymentStatus,
   JobWithAssignments,
 } from "@/lib/types";
@@ -100,6 +102,7 @@ function dateRangeLabel(job: JobWithAssignments): string {
 function OwnerJobCard({
   job,
   crew,
+  linkedProfiles,
   today,
   onEdit,
   onDelete,
@@ -118,6 +121,7 @@ function OwnerJobCard({
 }: {
   job: JobWithAssignments;
   crew: CrewMember[];
+  linkedProfiles: Map<string, LinkedProfileInfo>;
   today: string;
   onEdit: (jobId: string) => void;
   onDelete: (job: JobWithAssignments) => void;
@@ -326,8 +330,9 @@ function OwnerJobCard({
                 const paid = a.payment_status === "Đã trả";
                 const busy = payingId === a.id;
                 const meta = [a.role, a.quantity > 1 ? `SL ${a.quantity}` : null, a.notes].filter(Boolean).join(" · ");
-                const workerPhone = a.worker_phone_normalized || normalizePhone(a.worker_phone);
+                const workerPhone = normalizePhone(a.worker_phone_normalized) ?? normalizePhone(a.worker_phone);
                 const workerEmail = a.worker_email?.trim().toLowerCase() || "";
+                const linkedProfile = workerPhone ? linkedProfiles.get(workerPhone) ?? null : null;
                 const replacementOptions = crew.filter((member) => {
                   const memberPhone = member.phone_normalized || normalizePhone(member.phone);
                   const memberEmail = member.email?.trim().toLowerCase() || "";
@@ -341,6 +346,9 @@ function OwnerJobCard({
                         <p className={cn("truncate text-sm font-semibold", declined ? "text-stone-500 line-through" : "text-stone-900")}>{a.worker_name || a.worker_email || "AE"}</p>
                         <ResponseBadge status={a.response_status} />
                       </div>
+                      {linkedProfile ? (
+                        <Badge tone="emerald">Đang đồng bộ tự động từ tài khoản CrewSync</Badge>
+                      ) : null}
                       <p className="truncate text-xs text-stone-500">{meta || "—"}</p>
                       {a.response_status === "declined" && a.decline_reason ? (
                         <p className="mt-0.5 break-words text-xs font-medium text-rose-700">
@@ -583,6 +591,8 @@ export default function JobsTab({
   const [assignedRows, setAssignedRows] = useState<CalendarAssignedJob[]>([]);
   const [loadingAssigned, setLoadingAssigned] = useState(false);
   const [assignedError, setAssignedError] = useState<string | null>(null);
+  const [linkedProfiles, setLinkedProfiles] = useState<Map<string, LinkedProfileInfo>>(new Map());
+  const [linkedProfilesError, setLinkedProfilesError] = useState<string | null>(null);
   const [emailTargets, setEmailTargets] = useState<JobEmailTarget[]>([]);
   const [quickGmail, setQuickGmail] = useState<JobEmailTarget | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<JobWithAssignments | null>(null);
@@ -605,6 +615,40 @@ export default function JobsTab({
 
   const today = todayVN();
   const todayMonth = today.slice(0, 7);
+
+  useEffect(() => {
+    let alive = true;
+    const refreshLinkedProfiles = async () => {
+      const phones = [
+        ...crew.map((member) => member.phone_normalized ?? member.phone ?? ""),
+        ...jobs.flatMap((job) => job.assignments.map((assignment) =>
+          assignment.worker_phone_normalized ?? assignment.worker_phone ?? ""
+        )),
+      ].filter(Boolean);
+      if (phones.length === 0) {
+        if (alive) {
+          setLinkedProfiles(new Map());
+          setLinkedProfilesError(null);
+        }
+        return;
+      }
+      try {
+        const result = await fetchLinkedProfilesByPhones(getSupabase(), phones);
+        if (alive) {
+          setLinkedProfiles(result);
+          setLinkedProfilesError(null);
+        }
+      } catch (error) {
+        if (alive) setLinkedProfilesError(errorMessage(error));
+      }
+    };
+    void refreshLinkedProfiles();
+    const interval = window.setInterval(() => void refreshLinkedProfiles(), 30000);
+    return () => {
+      alive = false;
+      window.clearInterval(interval);
+    };
+  }, [crew, jobs]);
 
   // Tải job đi phụ khi bật gộp vào lịch tháng; `jobs` đổi tham chiếu mỗi lần reload dữ liệu chung.
   useEffect(() => {
@@ -1062,6 +1106,11 @@ export default function JobsTab({
           </button>
         </div>
       ) : null}
+      {linkedProfilesError ? (
+        <p role="status" className="rounded-xl bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800 ring-1 ring-inset ring-amber-200">
+          Chưa cập nhật được thông tin liên kết CrewSync của AE: {linkedProfilesError}
+        </p>
+      ) : null}
 
       {loading && jobs.length === 0 ? (
         <div className="space-y-3">
@@ -1187,6 +1236,7 @@ export default function JobsTab({
                   key={job.id}
                   job={job}
                   crew={crew}
+                  linkedProfiles={linkedProfiles}
                   today={today}
                   onEdit={onEditJob}
                   onDelete={setDeleteTarget}

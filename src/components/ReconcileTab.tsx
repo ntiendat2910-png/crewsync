@@ -36,11 +36,17 @@ import {
   inputCls,
   Modal,
 } from "./ui";
-import { deleteCrewMember, fetchCrewAccountLinks, fetchCrewPaymentInfo, fetchMutualBalance } from "@/lib/db";
+import {
+  deleteCrewMember,
+  fetchCrewAccountLinks,
+  fetchCrewPaymentInfo,
+  fetchLinkedProfilesByPhones,
+  fetchMutualBalance,
+} from "@/lib/db";
 import { getSupabase } from "@/lib/supabase";
 import { removeCrewMemberFromGoogleSheet } from "@/lib/googleSheetsClient";
 import CrewGoogleSheetPanel from "./CrewGoogleSheetPanel";
-import type { Assignment, CrewMember, CrewPaymentInfo, JobWithAssignments, MutualBalance } from "@/lib/types";
+import type { Assignment, CrewMember, CrewPaymentInfo, JobWithAssignments, LinkedProfileInfo, MutualBalance } from "@/lib/types";
 import {
   cn,
   errorMessage,
@@ -51,6 +57,7 @@ import {
 } from "@/lib/utils";
 import VietQRModal from "./VietQRModal";
 import { normalizeVietnamBankCode } from "@/lib/vietqr";
+import BankAccountEditor from "./BankAccountEditor";
 
 export interface ReconcileTarget {
   crewId?: string;
@@ -298,6 +305,8 @@ export default function ReconcileTab({ target, toast, onEditCrew, onAddCrew }: R
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [accountLinks, setAccountLinks] = useState<Map<string, boolean> | null>(null);
   const [accountLinksError, setAccountLinksError] = useState<string | null>(null);
+  const [linkedProfiles, setLinkedProfiles] = useState<Map<string, LinkedProfileInfo>>(new Map());
+  const [linkedProfilesError, setLinkedProfilesError] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -316,6 +325,35 @@ export default function ReconcileTab({ target, toast, onEditCrew, onAddCrew }: R
     };
   }, [userId, crew]);
 
+  useEffect(() => {
+    let alive = true;
+    const refreshLinkedProfiles = async () => {
+      const phones = crew.map((member) => member.phone_normalized ?? member.phone ?? "").filter(Boolean);
+      if (phones.length === 0) {
+        if (alive) {
+          setLinkedProfiles(new Map());
+          setLinkedProfilesError(null);
+        }
+        return;
+      }
+      try {
+        const result = await fetchLinkedProfilesByPhones(getSupabase(), phones);
+        if (alive) {
+          setLinkedProfiles(result);
+          setLinkedProfilesError(null);
+        }
+      } catch (error) {
+        if (alive) setLinkedProfilesError(errorMessage(error));
+      }
+    };
+    void refreshLinkedProfiles();
+    const interval = window.setInterval(() => void refreshLinkedProfiles(), 30000);
+    return () => {
+      alive = false;
+      window.clearInterval(interval);
+    };
+  }, [crew, userId]);
+
   const selectedCrewId = email.startsWith("crew:") ? email.slice("crew:".length) : "";
   const selectedCrew = selectedCrewId ? crew.find((c) => c.id === selectedCrewId) ?? null : null;
   const cleanEmail = (selectedCrew?.email ?? (selectedCrewId ? "" : email)).trim().toLowerCase();
@@ -329,8 +367,18 @@ export default function ReconcileTab({ target, toast, onEditCrew, onAddCrew }: R
   );
   const partnerName = matchedCrew?.full_name ?? (cleanEmail || "");
   const matchedPhone = normalizePhone(matchedCrew?.phone_normalized) ?? normalizePhone(matchedCrew?.phone);
+  const selectedLinkedProfile = matchedPhone ? linkedProfiles.get(matchedPhone) ?? null : null;
+  const selectedCrewForEdit = matchedCrew
+    ? {
+        ...matchedCrew,
+        main_role: selectedLinkedProfile?.main_role ?? matchedCrew.main_role,
+        main_roles: selectedLinkedProfile?.main_role ? [selectedLinkedProfile.main_role] : matchedCrew.main_roles,
+        working_area: selectedLinkedProfile?.working_area ?? matchedCrew.working_area,
+        linked_profile: selectedLinkedProfile,
+      }
+    : null;
 
-  const partnerJobs = useMemo(() => {
+  const partnerJobs = (() => {
     if (!cleanEmail && !matchedPhone) return [] as Array<{ job: JobWithAssignments; items: Assignment[] }>;
     const out: Array<{ job: JobWithAssignments; items: Assignment[] }> = [];
     for (const job of jobs) {
@@ -347,7 +395,7 @@ export default function ReconcileTab({ target, toast, onEditCrew, onAddCrew }: R
       if (items.length > 0) out.push({ job, items });
     }
     return out;
-  }, [jobs, cleanEmail, matchedPhone]);
+  })();
 
   const filterJob = jobFilter ? jobs.find((j) => j.id === jobFilter) ?? null : null;
   const activeFilterId = filterJob ? filterJob.id : null;
@@ -432,7 +480,9 @@ export default function ReconcileTab({ target, toast, onEditCrew, onAddCrew }: R
           {crew.map((c) => (
             <option key={c.id} value={`crew:${c.id}`}>
               {c.full_name}
-              {c.main_role ? ` · ${c.main_role}` : ""}
+              {(linkedProfiles.get(normalizePhone(c.phone_normalized) ?? normalizePhone(c.phone) ?? "")?.main_role ?? c.main_role)
+                ? ` · ${linkedProfiles.get(normalizePhone(c.phone_normalized) ?? normalizePhone(c.phone) ?? "")?.main_role ?? c.main_role}`
+                : ""}
             </option>
           ))}
         </select>
@@ -455,15 +505,49 @@ export default function ReconcileTab({ target, toast, onEditCrew, onAddCrew }: R
                 <Mail size={13} /> {matchedCrew.email}
               </a>
             ) : null}
-            {matchedCrew.main_role ? <Badge tone="orange">{matchedCrew.main_role}</Badge> : null}
+            {(selectedLinkedProfile?.main_role ?? matchedCrew.main_role) ? (
+              <Badge tone="orange">{selectedLinkedProfile?.main_role ?? matchedCrew.main_role}</Badge>
+            ) : null}
+            {selectedLinkedProfile?.working_area ?? matchedCrew.working_area ? (
+              <Badge tone="stone">{selectedLinkedProfile?.working_area ?? matchedCrew.working_area}</Badge>
+            ) : null}
+            {selectedLinkedProfile ? <Badge tone="emerald">Đã liên kết ID SĐT • CrewSync</Badge> : null}
             <button
               type="button"
-              onClick={() => onEditCrew(matchedCrew)}
+              onClick={() => onEditCrew(selectedCrewForEdit ?? matchedCrew)}
               className="inline-flex h-8 items-center gap-1.5 rounded-full bg-orange-50 px-3 font-semibold text-orange-700 ring-1 ring-inset ring-orange-200 transition hover:bg-orange-100"
             >
               <Pencil size={13} /> Sửa thông tin
             </button>
           </div>
+        ) : null}
+        {selectedLinkedProfile ? (
+          <div className="mt-3 space-y-2 rounded-2xl bg-emerald-50/50 p-3 ring-1 ring-inset ring-emerald-100">
+            <p className="text-xs font-bold text-emerald-800">
+              Hồ sơ mới nhất từ tài khoản CrewSync
+              {selectedLinkedProfile.updated_at ? ` · cập nhật ${new Date(selectedLinkedProfile.updated_at).toLocaleString("vi-VN")}` : ""}
+            </p>
+            {selectedLinkedProfile.bank_name && selectedLinkedProfile.bank_account_number ? (
+              <BankAccountEditor
+                idPrefix="reconcile-linked-bank"
+                bankName={selectedLinkedProfile.bank_name}
+                accountNumber={selectedLinkedProfile.bank_account_number}
+                accountName={selectedLinkedProfile.bank_account_name ?? ""}
+                onBankNameChange={() => {}}
+                onAccountNumberChange={() => {}}
+                onAccountNameChange={() => {}}
+                readOnly
+                syncNotice="Đang đồng bộ tự động từ tài khoản CrewSync — bạn không cần nhập tay."
+              />
+            ) : (
+              <p className="text-xs text-stone-600">AE chưa điền thông tin ngân hàng trong Cài đặt tài khoản.</p>
+            )}
+          </div>
+        ) : null}
+        {linkedProfilesError ? (
+          <p role="alert" className="mt-2 rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-800">
+            Không tải được hồ sơ liên kết mới nhất: {linkedProfilesError}
+          </p>
         ) : null}
 
         {crewWithEmail.length === 0 && !cleanEmail ? (
@@ -526,7 +610,7 @@ export default function ReconcileTab({ target, toast, onEditCrew, onAddCrew }: R
             email={cleanEmail || null}
             phone={matchedPhone}
             name={partnerName}
-            crewMember={matchedCrew}
+            crewMember={selectedCrewForEdit}
             toast={toast}
             onEditCrew={onEditCrew}
             onAddCrew={onAddCrew}
@@ -623,6 +707,18 @@ export default function ReconcileTab({ target, toast, onEditCrew, onAddCrew }: R
             ) : null}
             <ul className="mt-3 space-y-2">
               {crew.map((c) => {
+              const crewPhone = normalizePhone(c.phone_normalized) ?? normalizePhone(c.phone);
+              const linkedProfile = crewPhone ? linkedProfiles.get(crewPhone) ?? null : null;
+              const role = linkedProfile?.main_role ?? c.main_role;
+              const area = linkedProfile?.working_area ?? c.working_area;
+              const isLinked = Boolean(linkedProfile) || accountLinks?.get(c.id) === true;
+              const crewForEdit: CrewMember = {
+                ...c,
+                main_role: role,
+                main_roles: linkedProfile?.main_role ? [linkedProfile.main_role] : c.main_roles,
+                working_area: area,
+                linked_profile: linkedProfile,
+              };
               const confirming = confirmId === c.id;
               const removing = deletingId === c.id;
               return (
@@ -631,19 +727,20 @@ export default function ReconcileTab({ target, toast, onEditCrew, onAddCrew }: R
                   <div className="min-w-0 flex-1 basis-40">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <p className="text-sm font-bold text-stone-900">{c.full_name}</p>
-                      {accountLinks?.has(c.id) ? (
+                      {isLinked ? (
                         <span
-                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-stone-600"
-                          title={accountLinks.get(c.id) ? "Số điện thoại đã khớp tài khoản CrewSync" : "Chưa có tài khoản CrewSync dùng số điện thoại này"}
+                          className={cn("inline-flex items-center gap-1 text-[11px] font-semibold", isLinked ? "text-emerald-700" : "text-stone-600")}
+                          title="Số điện thoại đã khớp tài khoản CrewSync"
                         >
                           <span
                             aria-hidden="true"
-                            className={cn("h-2 w-2 rounded-full", accountLinks.get(c.id) ? "bg-emerald-500" : "bg-stone-400")}
+                            className="h-2 w-2 rounded-full bg-emerald-500"
                           />
-                          {accountLinks.get(c.id) ? "Đã liên kết" : "Chưa liên kết"}
+                          Đã liên kết ID SĐT • CrewSync
                         </span>
                       ) : null}
-                      {c.main_role ? <Badge tone="orange">{c.main_role}</Badge> : null}
+                      {role ? <Badge tone="orange">{role}</Badge> : null}
+                      {area ? <Badge tone="stone">{area}</Badge> : null}
                     </div>
                     <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-stone-600">
                       {c.phone ? (
@@ -690,7 +787,7 @@ export default function ReconcileTab({ target, toast, onEditCrew, onAddCrew }: R
                       <>
                         <button
                           type="button"
-                          onClick={() => onEditCrew(c)}
+                          onClick={() => onEditCrew(crewForEdit)}
                           title="Sửa thông tin AE"
                           aria-label={`Sửa ${c.full_name}`}
                           className="grid h-9 w-9 place-items-center rounded-xl text-stone-500 transition hover:bg-white hover:text-stone-900 hover:ring-1 hover:ring-stone-200"

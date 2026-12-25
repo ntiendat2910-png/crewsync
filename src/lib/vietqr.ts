@@ -2,41 +2,44 @@ import { normalizeVi } from "./utils";
 
 export interface VietQRBank {
   code: string;
+  bin: string;
   shortName: string;
   name: string;
+  lookupSupported: boolean;
 }
 
 export const VIETNAM_BANKS: VietQRBank[] = [
-  { code: "VCB", shortName: "Vietcombank", name: "Ngân hàng TMCP Ngoại thương Việt Nam" },
-  { code: "TCB", shortName: "Techcombank", name: "Ngân hàng TMCP Kỹ thương Việt Nam" },
-  { code: "MB", shortName: "MB Bank", name: "Ngân hàng TMCP Quân đội" },
-  { code: "ACB", shortName: "ACB", name: "Ngân hàng TMCP Á Châu" },
-  { code: "BIDV", shortName: "BIDV", name: "Ngân hàng TMCP Đầu tư và Phát triển Việt Nam" },
-  { code: "ICB", shortName: "VietinBank", name: "Ngân hàng TMCP Công thương Việt Nam" },
-  { code: "VPB", shortName: "VPBank", name: "Ngân hàng TMCP Việt Nam Thịnh Vượng" },
-  { code: "TPB", shortName: "TPBank", name: "Ngân hàng TMCP Tiên Phong" },
-  { code: "STB", shortName: "Sacombank", name: "Ngân hàng TMCP Sài Gòn Thương Tín" },
-  { code: "VIB", shortName: "VIB", name: "Ngân hàng TMCP Quốc tế Việt Nam" },
-  { code: "HDB", shortName: "HDBank", name: "Ngân hàng TMCP Phát triển Thành phố Hồ Chí Minh" },
-  { code: "SHB", shortName: "SHB", name: "Ngân hàng TMCP Sài Gòn - Hà Nội" },
-  { code: "MSB", shortName: "MSB", name: "Ngân hàng TMCP Hàng Hải Việt Nam" },
-  { code: "OCB", shortName: "OCB", name: "Ngân hàng TMCP Phương Đông" },
-  { code: "EIB", shortName: "Eximbank", name: "Ngân hàng TMCP Xuất Nhập khẩu Việt Nam" },
-  { code: "LPB", shortName: "LPBank", name: "Ngân hàng TMCP Lộc Phát Việt Nam" },
-  { code: "NAB", shortName: "Nam A Bank", name: "Ngân hàng TMCP Nam Á" },
-  { code: "VBA", shortName: "Agribank", name: "Ngân hàng Nông nghiệp và Phát triển Nông thôn Việt Nam" },
-  { code: "SEAB", shortName: "SeABank", name: "Ngân hàng TMCP Đông Nam Á" },
-  { code: "CAKE", shortName: "Cake", name: "Cake by VPBank" },
-  { code: "TIMO", shortName: "Timo", name: "Timo by BVBank" },
-  { code: "BVBank", shortName: "BVBank", name: "Ngân hàng TMCP Bản Việt" },
-  { code: "ABB", shortName: "ABBank", name: "Ngân hàng TMCP An Bình" },
-  { code: "KLB", shortName: "KienlongBank", name: "Ngân hàng TMCP Kiên Long" },
-  { code: "VBB", shortName: "VietBank", name: "Ngân hàng TMCP Việt Nam Thương Tín" },
-  { code: "VAB", shortName: "VietABank", name: "Ngân hàng TMCP Việt Á" },
-  { code: "PVCB", shortName: "PVcomBank", name: "Ngân hàng TMCP Đại Chúng Việt Nam" },
-  { code: "BAB", shortName: "Bac A Bank", name: "Ngân hàng TMCP Bắc Á" },
-  { code: "NCB", shortName: "NCB", name: "Ngân hàng TMCP Quốc Dân" },
-  { code: "PBVN", shortName: "PublicBank", name: "Public Bank Vietnam" },
+  { code: "VCB", bin: "970436", shortName: "Vietcombank", name: "Ngân hàng TMCP Ngoại thương Việt Nam", lookupSupported: true },
+  { code: "TCB", bin: "970407", shortName: "Techcombank", name: "Ngân hàng TMCP Kỹ thương Việt Nam", lookupSupported: true },
+  { code: "MB", bin: "970422", shortName: "MBBank", name: "Ngân hàng TMCP Quân đội", lookupSupported: true },
+  { code: "ACB", bin: "970416", shortName: "ACB", name: "Ngân hàng TMCP Á Châu", lookupSupported: true },
+  { code: "BIDV", bin: "970418", shortName: "BIDV", name: "Ngân hàng TMCP Đầu tư và Phát triển Việt Nam", lookupSupported: true },
+  { code: "ICB", bin: "970415", shortName: "VietinBank", name: "Ngân hàng TMCP Công thương Việt Nam", lookupSupported: true },
+  { code: "VPB", bin: "970432", shortName: "VPBank", name: "Ngân hàng TMCP Việt Nam Thịnh Vượng", lookupSupported: true },
+  { code: "TPB", bin: "970423", shortName: "TPBank", name: "Ngân hàng TMCP Tiên Phong", lookupSupported: true },
+  { code: "STB", bin: "970403", shortName: "Sacombank", name: "Ngân hàng TMCP Sài Gòn Tài Lộc", lookupSupported: true },
+  { code: "VIB", bin: "970441", shortName: "VIB", name: "Ngân hàng TMCP Quốc tế Việt Nam", lookupSupported: true },
+  { code: "HDB", bin: "970437", shortName: "HDBank", name: "Ngân hàng TMCP Phát triển Thành phố Hồ Chí Minh", lookupSupported: true },
+  { code: "SHB", bin: "970443", shortName: "SHB", name: "Ngân hàng TMCP Sài Gòn - Hà Nội", lookupSupported: true },
+  { code: "MSB", bin: "970426", shortName: "MSB", name: "Ngân hàng TMCP Hàng Hải Việt Nam", lookupSupported: true },
+  { code: "OCB", bin: "970448", shortName: "OCB", name: "Ngân hàng TMCP Phương Đông", lookupSupported: true },
+  { code: "EIB", bin: "970431", shortName: "Eximbank", name: "Ngân hàng TMCP Xuất Nhập khẩu Việt Nam", lookupSupported: true },
+  { code: "LPB", bin: "970449", shortName: "LPBank", name: "Ngân hàng TMCP Lộc Phát Việt Nam", lookupSupported: true },
+  { code: "NAB", bin: "970428", shortName: "NamABank", name: "Ngân hàng TMCP Nam Á", lookupSupported: true },
+  { code: "VBA", bin: "970405", shortName: "Agribank", name: "Ngân hàng Nông nghiệp và Phát triển Nông thôn Việt Nam", lookupSupported: true },
+  { code: "SEAB", bin: "970440", shortName: "SeABank", name: "Ngân hàng TMCP Đông Nam Á", lookupSupported: true },
+  { code: "CAKE", bin: "546034", shortName: "CAKE", name: "Ngân hàng số CAKE by VPBank", lookupSupported: true },
+  { code: "TIMO", bin: "963388", shortName: "Timo", name: "Ngân hàng số Timo by BVBank", lookupSupported: false },
+  { code: "VCCB", bin: "970454", shortName: "BVBank", name: "Ngân hàng TMCP Bản Việt", lookupSupported: true },
+  { code: "ABB", bin: "970425", shortName: "ABBANK", name: "Ngân hàng TMCP An Bình", lookupSupported: true },
+  { code: "KLB", bin: "970452", shortName: "KienLongBank", name: "Ngân hàng TMCP Kiên Long", lookupSupported: true },
+  { code: "VIETBANK", bin: "970433", shortName: "VietBank", name: "Ngân hàng TMCP Việt Nam Thương Tín", lookupSupported: true },
+  { code: "VAB", bin: "970427", shortName: "VietABank", name: "Ngân hàng TMCP Việt Á", lookupSupported: true },
+  { code: "PVCB", bin: "970412", shortName: "PVcomBank", name: "Ngân hàng TMCP Đại Chúng Việt Nam", lookupSupported: true },
+  { code: "BAB", bin: "970409", shortName: "BacABank", name: "Ngân hàng TMCP Bắc Á", lookupSupported: true },
+  { code: "NCB", bin: "970419", shortName: "NCB", name: "Ngân hàng TMCP Quốc Dân", lookupSupported: true },
+  { code: "PBVN", bin: "970439", shortName: "PublicBank", name: "Ngân hàng TNHH MTV Public Việt Nam", lookupSupported: true },
+  { code: "Ubank", bin: "546035", shortName: "Ubank", name: "Ngân hàng số Ubank by VPBank", lookupSupported: true },
 ];
 
 const bankAliases: Record<string, string[]> = {
@@ -55,10 +58,10 @@ const bankAliases: Record<string, string[]> = {
   NAB: ["Nam A Bank", "Nam Á"],
   VBA: ["Agribank", "Nông nghiệp và Phát triển Nông thôn"],
   SEAB: ["SeABank", "Đông Nam Á"],
-  BVBank: ["Bản Việt", "Viet Capital Bank"],
+  VCCB: ["BVBank", "Bản Việt", "Viet Capital Bank"],
   ABB: ["ABBank", "An Bình"],
   KLB: ["KienlongBank", "Kiên Long"],
-  VBB: ["VietBank", "Việt Nam Thương Tín"],
+  VIETBANK: ["VBB", "VietBank", "Việt Nam Thương Tín"],
   VAB: ["VietABank", "Việt Á"],
   PVCB: ["PVcomBank", "Đại Chúng Việt Nam"],
   BAB: ["Bac A Bank", "Bắc Á"],
@@ -88,7 +91,16 @@ export function getVietnamBank(value: string | null | undefined): VietQRBank | n
 }
 
 export function cleanBankAccountNumber(value: string | null | undefined): string {
-  return (value ?? "").replace(/\D/g, "");
+  return (value ?? "").replace(/\s+/g, "");
+}
+
+export function validateBankAccountNumber(value: string | null | undefined): string | null {
+  const accountNumber = cleanBankAccountNumber(value);
+  if (!accountNumber) return null;
+  if (accountNumber.length < 6) return "Số tài khoản cần có ít nhất 6 ký tự.";
+  if (accountNumber.length > 25) return "Số tài khoản không được dài quá 25 ký tự.";
+  if (!/^[a-zA-Z0-9]+$/.test(accountNumber)) return "Số tài khoản chỉ được chứa chữ cái và chữ số.";
+  return null;
 }
 
 export function formatVietQRAddInfo(value: string | null | undefined): string {
@@ -119,7 +131,7 @@ export interface VietQRImageOptions {
 export function createVietQRImageUrl(options: VietQRImageOptions): string | null {
   const bankCode = normalizeVietnamBankCode(options.bankName);
   const accountNumber = cleanBankAccountNumber(options.accountNumber);
-  if (!bankCode || !accountNumber) return null;
+  if (!bankCode || !accountNumber || validateBankAccountNumber(accountNumber)) return null;
 
   const query: string[] = [];
   const rawAmount = Number(options.amount);

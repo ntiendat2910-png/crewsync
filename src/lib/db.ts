@@ -9,6 +9,7 @@ import type {
   AvailabilityResult,
   CrewMember,
   CrewPaymentInfo,
+  LinkedProfileInfo,
   Job,
   JobPaymentStatus,
   JobWithAssignments,
@@ -79,6 +80,7 @@ function mapCrewRow(row: Record<string, unknown>): CrewMember {
       : asText(row.main_role)
         ? [asText(row.main_role) as string]
         : [],
+    working_area: asText(row.working_area),
     notes: asText(row.notes),
     bank_name: asText(row.bank_name),
     bank_account_number: asText(row.bank_account_number),
@@ -370,6 +372,57 @@ export async function fetchCrewPaymentInfo(
     bank_account_number: asText(row.bank_account_number),
     bank_account_name: asText(row.bank_account_name),
   };
+}
+
+function mapLinkedProfileRow(row: Record<string, unknown>): LinkedProfileInfo | null {
+  const phone = asText(row.phone_normalized);
+  if (row.linked !== true || !phone) return null;
+  return {
+    linked: true,
+    phone_normalized: phone,
+    full_name: asText(row.full_name),
+    main_role: asText(row.main_role),
+    working_area: asText(row.working_area),
+    bank_name: asText(row.bank_name),
+    bank_account_number: asText(row.bank_account_number),
+    bank_account_name: asText(row.bank_account_name),
+    updated_at: asText(row.updated_at),
+  };
+}
+
+export async function fetchLinkedProfileByPhone(
+  supabase: SupabaseClient,
+  phone: string
+): Promise<LinkedProfileInfo | null> {
+  const normalizedPhone = normalizePhone(phone);
+  if (!normalizedPhone) return null;
+  const { data, error } = await supabase.rpc("lookup_linked_profile_by_phone", {
+    p_phone_normalized: normalizedPhone,
+  });
+  if (error) throw dbError("RPC_LINKED_PROFILE", "rpc lookup_linked_profile_by_phone", error);
+  const row = firstRow(data);
+  return mapLinkedProfileRow(row);
+}
+
+export async function fetchLinkedProfilesByPhones(
+  supabase: SupabaseClient,
+  phones: string[]
+): Promise<Map<string, LinkedProfileInfo>> {
+  const normalizedPhones = Array.from(
+    new Set(phones.map((phone) => normalizePhone(phone)).filter((phone): phone is string => Boolean(phone)))
+  );
+  const linked = new Map<string, LinkedProfileInfo>();
+  if (normalizedPhones.length === 0) return linked;
+  const { data, error } = await supabase.rpc("get_linked_profiles_by_phones", {
+    p_phone_normalized: normalizedPhones,
+  });
+  if (error) throw dbError("RPC_LINKED_PROFILES", "rpc get_linked_profiles_by_phones", error);
+  const rows = Array.isArray(data) ? data as Record<string, unknown>[] : [];
+  for (const row of rows) {
+    const profile = mapLinkedProfileRow(row);
+    if (profile) linked.set(profile.phone_normalized, profile);
+  }
+  return linked;
 }
 
 export async function fetchMutualBalance(
@@ -719,6 +772,7 @@ export interface CrewInput {
   phone: string | null;
   main_role: string | null;
   main_roles: string[];
+  working_area: string | null;
   notes: string | null;
   bank_name: string | null;
   bank_account_number: string | null;

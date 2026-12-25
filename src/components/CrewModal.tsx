@@ -1,15 +1,23 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Check, Mail, Phone, Plus, StickyNote, Trash2, User, UserRound, X } from "lucide-react";
+import { Check, Mail, Phone, Plus, RefreshCw, StickyNote, Trash2, User, UserRound, X } from "lucide-react";
 import { useCrewData } from "./CrewDataProvider";
-import { btnDanger, btnPrimary, btnSecondary, btnSoft, inputCls, labelCls, Modal, Spinner } from "./ui";
-import { addCrewRole, deleteCrewMember, deleteCrewRole, fetchCrewRoles, saveCrewMember } from "@/lib/db";
+import { Badge, btnDanger, btnPrimary, btnSecondary, btnSoft, inputCls, labelCls, Modal, Spinner } from "./ui";
+import {
+  addCrewRole,
+  deleteCrewMember,
+  deleteCrewRole,
+  fetchCrewRoles,
+  fetchLinkedProfileByPhone,
+  saveCrewMember,
+} from "@/lib/db";
 import { pushCrewMemberToGoogleSheet, removeCrewMemberFromGoogleSheet } from "@/lib/googleSheetsClient";
 import { getSupabase } from "@/lib/supabase";
 import type { CrewMember } from "@/lib/types";
 import { cn, errorMessage, normalizePhone } from "@/lib/utils";
-import { VIETNAM_BANKS, normalizeVietnamBankCode } from "@/lib/vietqr";
+import { normalizeVietnamBankCode, validateBankAccountNumber } from "@/lib/vietqr";
+import BankAccountEditor from "./BankAccountEditor";
 
 interface CrewModalProps {
   member: CrewMember | null;
@@ -23,11 +31,14 @@ export default function CrewModal({ member, initialValues, onClose, toast }: Cre
   const [fullName, setFullName] = useState(member?.full_name ?? initialValues?.fullName ?? "");
   const [email, setEmail] = useState(member?.email ?? initialValues?.email ?? "");
   const [phone, setPhone] = useState(member?.phone ?? initialValues?.phone ?? "");
+  const [workingArea, setWorkingArea] = useState(member?.working_area ?? "");
   const [bankName, setBankName] = useState(
     normalizeVietnamBankCode(member?.bank_name) ?? member?.bank_name ?? ""
   );
   const [bankAccountNumber, setBankAccountNumber] = useState(member?.bank_account_number ?? "");
   const [bankAccountName, setBankAccountName] = useState(member?.bank_account_name ?? "");
+  const [linkedProfile, setLinkedProfile] = useState(member?.linked_profile ?? null);
+  const [syncingProfile, setSyncingProfile] = useState(false);
   const [mainRoles, setMainRoles] = useState<string[]>(member?.main_roles?.length ? member.main_roles : member?.main_role ? [member.main_role] : []);
   const [roleOptions, setRoleOptions] = useState<string[]>([]);
   const [addingRole, setAddingRole] = useState(false);
@@ -38,6 +49,11 @@ export default function CrewModal({ member, initialValues, onClose, toast }: Cre
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const normalizedPhone = normalizePhone(phone);
+  const validCrewPhone = Boolean(normalizedPhone && /^0\d{9}$/.test(normalizedPhone));
+  const currentLinkedProfile =
+    validCrewPhone && linkedProfile?.phone_normalized === normalizedPhone ? linkedProfile : null;
+  const linkedBankReady = Boolean(currentLinkedProfile?.bank_name && currentLinkedProfile.bank_account_number);
 
   useEffect(() => {
     let alive = true;
@@ -52,6 +68,29 @@ export default function CrewModal({ member, initialValues, onClose, toast }: Cre
       alive = false;
     };
   }, [userId]);
+
+  useEffect(() => {
+    if (!validCrewPhone || !normalizedPhone) return;
+    let alive = true;
+    const timer = window.setTimeout(() => {
+      void fetchLinkedProfileByPhone(getSupabase(), normalizedPhone)
+        .then((profile) => {
+          if (!alive) return;
+          setLinkedProfile(profile);
+          if (!profile) return;
+          setFullName((current) => current.trim() ? current : profile.full_name ?? current);
+          if (profile.main_role) setMainRoles([profile.main_role]);
+          if (profile.working_area) setWorkingArea(profile.working_area);
+        })
+        .catch((error) => {
+          if (alive) setError(`Không kiểm tra được liên kết CrewSync: ${errorMessage(error)}`);
+        });
+    }, 350);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [normalizedPhone, validCrewPhone]);
 
   const handleAddRole = async () => {
     const role = newRole.trim();
@@ -89,7 +128,8 @@ export default function CrewModal({ member, initialValues, onClose, toast }: Cre
   const handleSave = async () => {
     if (busy) return;
     setError(null);
-    const name = fullName.trim();
+    const enteredName = fullName.trim();
+    const name = enteredName || (validCrewPhone ? `AE ${normalizedPhone}` : "");
     if (!name) {
       setError("Vui lòng nhập họ tên AE.");
       return;
@@ -103,25 +143,37 @@ export default function CrewModal({ member, initialValues, onClose, toast }: Cre
       setError("Email AE không hợp lệ.");
       return;
     }
+    if (!linkedBankReady && bankAccountNumber.trim() && validateBankAccountNumber(bankAccountNumber)) {
+      setError(validateBankAccountNumber(bankAccountNumber));
+      return;
+    }
+    if (!linkedBankReady && bankAccountNumber.trim() && !normalizeVietnamBankCode(bankName)) {
+      setError("Hãy chọn ngân hàng trong danh sách để lưu thông tin VietQR.");
+      return;
+    }
     setBusy(true);
     try {
+      const supabase = getSupabase();
+      const initialInput = {
+        full_name: name,
+        email: cleanEmail || null,
+        phone: phone.trim() || null,
+        main_role: mainRoles[0] ?? null,
+        main_roles: mainRoles,
+        working_area: workingArea.trim() || null,
+        notes: notes.trim() || null,
+        bank_name: normalizeVietnamBankCode(bankName),
+        bank_account_number: bankAccountNumber.trim() || null,
+        bank_account_name: bankAccountName.trim() || null,
+      };
       const savedId = await saveCrewMember(
-        getSupabase(),
+        supabase,
         userId,
-        {
-          full_name: name,
-          email: cleanEmail || null,
-          phone: phone.trim() || null,
-          main_role: mainRoles[0] ?? null,
-          main_roles: mainRoles,
-          notes: notes.trim() || null,
-          bank_name: bankName.trim() || null,
-          bank_account_number: bankAccountNumber.trim() || null,
-          bank_account_name: bankAccountName.trim() || null,
-        },
+        initialInput,
         member?.id
       );
-      const savedMember: CrewMember = {
+      let savedInput = initialInput;
+      let savedMember: CrewMember = {
         id: savedId,
         owner_id: userId,
         full_name: name,
@@ -130,12 +182,48 @@ export default function CrewModal({ member, initialValues, onClose, toast }: Cre
         phone_normalized: normalizePhone(phone),
         main_role: mainRoles[0] ?? null,
         main_roles: mainRoles,
+        working_area: workingArea.trim() || null,
         notes: notes.trim() || null,
-        bank_name: bankName.trim() || null,
+        bank_name: normalizeVietnamBankCode(bankName),
         bank_account_number: bankAccountNumber.trim() || null,
         bank_account_name: bankAccountName.trim() || null,
       };
       const warnings: string[] = [];
+      if (!member && validCrewPhone && normalizedPhone) {
+        try {
+          const linked = await fetchLinkedProfileByPhone(supabase, normalizedPhone);
+          if (linked) {
+            setLinkedProfile(linked);
+            const syncedRoles = mainRoles.length ? mainRoles : linked.main_role ? [linked.main_role] : [];
+            savedInput = {
+              ...initialInput,
+              full_name: enteredName || linked.full_name || name,
+              main_role: syncedRoles[0] ?? null,
+              main_roles: syncedRoles,
+              working_area: workingArea.trim() || linked.working_area,
+              bank_name: linked.bank_name && linked.bank_account_number
+                ? normalizeVietnamBankCode(linked.bank_name)
+                : initialInput.bank_name,
+              bank_account_number: linked.bank_account_number ?? initialInput.bank_account_number,
+              bank_account_name: linked.bank_account_name ?? initialInput.bank_account_name,
+            };
+            await saveCrewMember(supabase, userId, savedInput, savedId);
+            savedMember = {
+              ...savedMember,
+              full_name: savedInput.full_name,
+              main_role: savedInput.main_role,
+              main_roles: savedInput.main_roles,
+              working_area: savedInput.working_area,
+              bank_name: savedInput.bank_name,
+              bank_account_number: savedInput.bank_account_number,
+              bank_account_name: savedInput.bank_account_name,
+              linked_profile: linked,
+            };
+          }
+        } catch (syncError) {
+          warnings.push(`Danh bạ đã lưu nhưng chưa kiểm tra được tài khoản liên kết: ${errorMessage(syncError)}`);
+        }
+      }
       try {
         await pushCrewMemberToGoogleSheet(savedMember);
       } catch (sheetError) {
@@ -147,7 +235,7 @@ export default function CrewModal({ member, initialValues, onClose, toast }: Cre
         warnings.push(`Chưa tải lại được danh bạ CrewSync: ${errorMessage(reloadError)}`);
       }
       toast(
-        `${member ? `Đã cập nhật ${name}` : `Đã thêm ${name} vào danh bạ AE`}.${warnings.length ? ` ${warnings.join(" ")}` : ""}`,
+        `${member ? `Đã cập nhật ${name}` : `Đã thêm ${savedMember.full_name} vào danh bạ AE`}${savedMember.linked_profile ? " và đồng bộ hồ sơ CrewSync" : ""}.${warnings.length ? ` ${warnings.join(" ")}` : ""}`,
         warnings.length ? "err" : "ok"
       );
       onClose();
@@ -155,6 +243,54 @@ export default function CrewModal({ member, initialValues, onClose, toast }: Cre
       setError(errorMessage(e));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleSyncLinkedProfile = async () => {
+    if (!validCrewPhone || !normalizedPhone || syncingProfile) return;
+    setSyncingProfile(true);
+    setError(null);
+    try {
+      const latest = await fetchLinkedProfileByPhone(getSupabase(), normalizedPhone);
+      if (!latest) {
+        setLinkedProfile(null);
+        setError("Không tìm thấy tài khoản CrewSync được phép liên kết với SĐT này.");
+        return;
+      }
+      setLinkedProfile(latest);
+      const latestRole = latest.main_role?.trim() || "";
+      const latestArea = latest.working_area?.trim() || "";
+      const nextRoles = latestRole ? [latestRole] : mainRoles;
+      setMainRoles(nextRoles);
+      setWorkingArea(latestArea || workingArea);
+      if (latest.bank_name && latest.bank_account_number) {
+        setBankName(normalizeVietnamBankCode(latest.bank_name) ?? latest.bank_name);
+        setBankAccountNumber(latest.bank_account_number);
+        setBankAccountName(latest.bank_account_name ?? "");
+      }
+      if (member) {
+        const input = {
+          full_name: fullName.trim() || member.full_name,
+          email: email.trim().toLowerCase() || null,
+          phone: phone.trim() || null,
+          main_role: nextRoles[0] ?? null,
+          main_roles: nextRoles,
+          working_area: latestArea || workingArea.trim() || null,
+          notes: notes.trim() || null,
+          bank_name: latest.bank_name && latest.bank_account_number
+            ? normalizeVietnamBankCode(latest.bank_name)
+            : normalizeVietnamBankCode(bankName),
+          bank_account_number: latest.bank_account_number ?? (bankAccountNumber.trim() || null),
+          bank_account_name: latest.bank_account_name ?? (bankAccountName.trim() || null),
+        };
+        await saveCrewMember(getSupabase(), userId, input, member.id);
+        await reload();
+      }
+      toast("Đã cập nhật vai trò, khu vực và thông tin ngân hàng từ tài khoản CrewSync.", "ok");
+    } catch (error) {
+      setError(`Không đồng bộ được hồ sơ CrewSync: ${errorMessage(error)}`);
+    } finally {
+      setSyncingProfile(false);
     }
   };
 
@@ -229,6 +365,30 @@ export default function CrewModal({ member, initialValues, onClose, toast }: Cre
               autoComplete="off"
             />
           </div>
+          {validCrewPhone ? (
+            <div className="mt-1.5">
+              {currentLinkedProfile ? (
+                <span className="inline-flex flex-wrap items-center gap-2">
+                  <Badge tone="emerald">Đã liên kết ID SĐT • CrewSync</Badge>
+                  {member ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleSyncLinkedProfile()}
+                      disabled={syncingProfile || busyNow}
+                      className="inline-flex h-7 items-center gap-1 rounded-full bg-white px-2.5 text-[11px] font-bold text-emerald-800 ring-1 ring-inset ring-emerald-200 hover:bg-emerald-50 disabled:opacity-60"
+                    >
+                      {syncingProfile ? <Spinner size={12} /> : <RefreshCw size={12} />}
+                      Cập nhật từ tài khoản
+                    </button>
+                  ) : null}
+                </span>
+              ) : member ? (
+                <p className="text-[11px] text-stone-500">Chưa tìm thấy tài khoản CrewSync được phép liên kết với SĐT này.</p>
+              ) : (
+                <p className="text-[11px] text-stone-500">Sau khi lưu vào Danh bạ, CrewSync sẽ kiểm tra liên kết ID SĐT để đồng bộ hồ sơ an toàn.</p>
+              )}
+            </div>
+          ) : null}
         </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -319,6 +479,17 @@ export default function CrewModal({ member, initialValues, onClose, toast }: Cre
         </div>
 
         <div>
+          <label className={labelCls} htmlFor="cm-working-area">Khu vực hoạt động</label>
+          <input
+            id="cm-working-area"
+            className={inputCls}
+            value={workingArea}
+            onChange={(event) => setWorkingArea(event.target.value)}
+            placeholder="TP.HCM, Đồng Nai..."
+          />
+        </div>
+
+        <div>
           <label className={labelCls} htmlFor="cm-email">
             Email
           </label>
@@ -344,48 +515,23 @@ export default function CrewModal({ member, initialValues, onClose, toast }: Cre
           <p className="mb-2 flex items-center gap-1.5 text-xs font-bold text-stone-700">
             Thông tin nhận tiền công <span className="font-normal text-stone-400">(không bắt buộc)</span>
           </p>
-          <div className="grid gap-2.5 sm:grid-cols-2">
-            <div>
-              <label className={labelCls} htmlFor="cm-bank-name">Ngân hàng</label>
-              <select
-                id="cm-bank-name"
-                className={inputCls}
-                value={bankName}
-                onChange={(event) => setBankName(event.target.value)}
-              >
-                <option value="">Chọn ngân hàng</option>
-                {bankName && !VIETNAM_BANKS.some((bank) => bank.code === bankName) ? (
-                  <option value={bankName}>{bankName} (đang lưu)</option>
-                ) : null}
-                {VIETNAM_BANKS.map((bank) => (
-                  <option key={bank.code} value={bank.code}>{bank.code} · {bank.shortName}</option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className={labelCls} htmlFor="cm-bank-account-number">Số tài khoản</label>
-              <input
-                id="cm-bank-account-number"
-                inputMode="numeric"
-                autoComplete="off"
-                className={inputCls}
-                value={bankAccountNumber}
-                onChange={(event) => setBankAccountNumber(event.target.value)}
-                placeholder="Nhập số tài khoản"
-              />
-            </div>
-            <div className="sm:col-span-2">
-              <label className={labelCls} htmlFor="cm-bank-account-name">Tên chủ tài khoản</label>
-              <input
-                id="cm-bank-account-name"
-                autoComplete="off"
-                className={inputCls}
-                value={bankAccountName}
-                onChange={(event) => setBankAccountName(event.target.value)}
-                placeholder="Tên in trên tài khoản ngân hàng"
-              />
-            </div>
-          </div>
+          {currentLinkedProfile ? <Badge tone="emerald">Đã liên kết ID SĐT • CrewSync</Badge> : null}
+          {currentLinkedProfile && !linkedBankReady ? (
+            <p className="mb-2 mt-2 text-xs leading-relaxed text-stone-600">
+              Tài khoản đã liên kết nhưng chưa có STK; bạn có thể lưu thông tin dự phòng trong Danh bạ AE.
+            </p>
+          ) : null}
+          <BankAccountEditor
+            idPrefix="cm-bank"
+            bankName={linkedBankReady ? currentLinkedProfile?.bank_name ?? "" : bankName}
+            accountNumber={linkedBankReady ? currentLinkedProfile?.bank_account_number ?? "" : bankAccountNumber}
+            accountName={linkedBankReady ? currentLinkedProfile?.bank_account_name ?? "" : bankAccountName}
+            onBankNameChange={setBankName}
+            onAccountNumberChange={setBankAccountNumber}
+            onAccountNameChange={setBankAccountName}
+            readOnly={linkedBankReady}
+            syncNotice={linkedBankReady ? "Đang đồng bộ tự động từ tài khoản CrewSync — bạn không cần nhập tay." : undefined}
+          />
         </div>
 
         <div>
